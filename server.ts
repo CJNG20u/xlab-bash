@@ -35,6 +35,8 @@ import {
   updateSnippet,
 } from './server/db.ts';
 import { createSftpRouter } from './server/sftp.ts';
+import { agentsRouter } from './server/agents.ts';
+import { hookRateLimit, pushRouter, receiveHook } from './server/push.ts';
 import { listContainerTmuxSessions, listRemoteContainers, listRemoteTmuxSessions } from './server/tmux.ts';
 import { validateContainerId, validateContainerUser } from './server/proxmox.ts';
 import {
@@ -274,6 +276,10 @@ async function startServer() {
       res.status(502).json({ error: `Unable to list tmux sessions for ${user} in LXC ${ctid}.${detail}` });
     }
   });
+
+  app.post('/api/agent-hook', hookRateLimit, receiveHook);
+  app.use('/api/push', requireAuth, pushRouter());
+  app.use('/api/agents', requireAuth, agentsRouter());
 
   // --- SFTP file browser for saved hosts ---
 

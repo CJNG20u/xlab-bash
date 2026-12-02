@@ -19,7 +19,7 @@ export function validateContainerUser(value: unknown = 'root'): string {
 
 // The SSH server invokes its login shell with -c. Quote each argument, including
 // the fixed script passed to the container shell, at that boundary.
-const quote = (arg: string) => "'" + arg.replaceAll("'", "'\\''") + "'";
+export const quote = (arg: string) => "'" + arg.replaceAll("'", "'\\''") + "'";
 
 const selectPct = `if command -v pct >/dev/null 2>&1; then
   pct_path=pct
@@ -56,6 +56,12 @@ exec "$pct_path" ${command}`;
 
 function asContainerUser(user: string, args: string[]): string[] {
   return user === 'root' ? args : ['runuser', '-u', user, '--', ...args];
+}
+
+export function containerScriptCommand(id: unknown, user: unknown, script: string): string {
+  return containerCommand(id, 'exec', ['--', ...asContainerUser(validateContainerUser(user), [
+    'env', '-u', 'TMUX', '-u', 'TMUX_TMPDIR', 'sh', '-c', script,
+  ])]);
 }
 
 export function containerTerminalCommand(id: unknown, user: unknown, session: unknown): string {

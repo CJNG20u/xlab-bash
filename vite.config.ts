@@ -46,6 +46,8 @@ export default defineConfig(() => {
           ],
         },
         workbox: {
+          importScripts: ['/push-worker.js'],
+          globIgnores: ['**/push-worker.js'],
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
           navigateFallbackDenylist: [/^\/api\//, /^\/ws\//],
           runtimeCaching: [

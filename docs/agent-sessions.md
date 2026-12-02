@@ -1,58 +1,60 @@
-# Persistent Codex and Claude sessions
+# Remote agent sessions
 
-This is the first step toward a native Running Sessions screen in xlab-bash.
-It requires no change to Proxmox itself and no extra ports.
+The Agents dashboard discovers tmux sessions on saved SSH hosts and running Proxmox containers. SSH hosts must have a previously verified host key. For containers, the saved host’s SSH account must be able to use Proxmox `pct`. Install tmux and the desired CLI using your normal target-machine setup. Launch and attach as the same Linux account so both operations use the same tmux socket.
 
-## Prerequisites
+You can also start tmux on the target and attach from xlab-bash. This is useful when your CLI comes from a version manager loaded only by an interactive shell.
 
-Install tmux **inside the LXC or Linux machine where Codex/Claude runs**.
-Install the desired CLI agent there. Use the same Linux account to start and
-reattach to the tmux session. xlab-bash must already have an SSH route to that
-machine; if you normally use `pct enter`, you can still use that route from
-your computer, but browser access needs SSH reachability.
-
-## Start a persistent agent
-
-From the target machine or after `pct enter <CTID>`:
-
-```bash
+```sh
 cd /path/to/project
-tmux new -s codex
+tmux new -s work
 codex
 ```
 
-Or use the optional helper in `scripts/xlab-agent-session.sh`:
+Use **Detach** in the terminal header, or tmux’s normal Ctrl+B, D binding, to leave the session running. Concurrent tmux clients share input and may affect terminal sizing. xlab-bash discovers sessions on the default tmux socket whose names contain only letters, digits, underscores, or hyphens. Labels rely on pane process names and may be missing for wrapper processes.
 
-```bash
-bash scripts/xlab-agent-session.sh start codex codex /path/to/project
+## Push notifications
+
+1. Deploy the production app behind HTTPS. Set `XLAB_PUBLIC_URL` to the HTTPS origin, such as `https://terminal.example.com`, and restart xlab-bash. Keep the existing data volume so the encrypted VAPID key and device subscriptions survive upgrades.
+2. Open **Agents → Push notifications**. Choose event types, enable the device, and send a test. On supported iPhones and iPads, install the PWA on the Home Screen and request permission from the installed app. Browser and OS notification settings determine whether delivery works when the PWA is closed. Signing out of the app leaves the device opted in. Use **Disable on this device** to stop delivery.
+3. Copy `scripts/xlab-agent-event.py` to a trusted absolute path readable by the target Linux user. The target needs Python 3 and must be able to make an HTTPS request to the same app origin. The app server needs outbound HTTPS to browser push services. VAPID identifies your instance, with delivery handled by the browser’s push provider.
+4. Add the command hook described below to the agent’s existing configuration, merging entries with your existing hooks. Replace `/home/user/bin/xlab-agent-event.py` with the target path. Launch a new session from **Agents** to inherit the per-session hook URL and credential. The credential lasts 30 days and authorizes only hook events. Older or manually started tmux sessions lack that launcher-provided context.
+
+| Agent | Lifecycle events | Configuration and hook command |
+| --- | --- | --- |
+| Codex | `Stop` for turn end and `PermissionRequest` for approval | Add both to the `hooks` object in `~/.codex/hooks.json`. Review and trust the hook in Codex where required. Use `python3 /home/user/bin/xlab-agent-event.py`. [Codex hooks](https://learn.chatgpt.com/docs/hooks) |
+| Claude Code | `Stop` for turn end, `PermissionRequest` for approval, and `StopFailure` for API errors | Add the events to the `hooks` object in `~/.claude/settings.json`. Use `python3 /home/user/bin/xlab-agent-event.py`. [Claude Code hooks](https://code.claude.com/docs/en/hooks) |
+| Gemini CLI | `AfterAgent` for turn end and `Notification` of type `ToolPermission` for approval | Add both events to the `hooks` object in `~/.gemini/settings.json`. Use `python3 /home/user/bin/xlab-agent-event.py --gemini`. [Gemini CLI hooks](https://geminicli.com/docs/hooks/reference/) |
+
+Add each event using the command-hook shape below. Gemini uses milliseconds for a configured timeout. The helper sets its own short network timeout.
+
+```json
+{
+  "hooks": {
+    "Stop": [
+      {
+        "hooks": [
+          { "type": "command", "command": "python3 /home/user/bin/xlab-agent-event.py" }
+        ]
+      }
+    ]
+  }
+}
 ```
 
-Do not run a second Codex process to resume: attach to the existing tmux session.
+Alerts reflect structured hook events. A turn ending is neither a test result nor a guarantee that the requested work succeeded. Claude’s API-failure hook is the supported error signal. Codex and Gemini error alerts and CLI crashes are currently unsupported. xlab-bash does not guess from terminal text, capture transcripts, or send hook input, prompt text, repository paths, or terminal output in notifications. A notification tap opens the session after authentication if it still exists.
 
-## Resume on your phone or computer
+## Docker upgrades
 
-Connect through xlab-bash SSH or use your normal Proxmox workflow:
+From the existing deployment directory, keep `.env` and the mounted `./data` directory in place. For source builds on `main`:
 
-```bash
-pct enter <CTID>
-tmux attach -t codex
+```sh
+git pull --ff-only origin main
+docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build
+docker compose ps
 ```
 
-If you started as a different user, switch to that user before attaching.
-The tmux socket is user-scoped. You can detach with Ctrl+B, then D, leaving
-the agent running. If your browser disconnects, the tmux session continues.
+If you deploy the published image, use `docker compose pull` followed by `docker compose up -d` once the image for the commit is available. Set optional `XLAB_PUBLIC_URL` and `GITHUB_ACTIONS_TOKEN` in the existing private `.env` before recreating the app container. The existing HTTPS reverse proxy and application port serve the hook endpoint and PWA. Remote tmux sessions outlive app restarts. Keep the public HTTPS endpoint reachable from your agent hosts if you enable hooks.
 
-List sessions with `tmux ls`. For simultaneous phone and desktop clients,
-use `tmux attach -t codex` on both; be aware that they share input and may
-affect terminal sizing.
+## Verification notes
 
-## Limitations and security
-
-- tmux cannot normally capture a Codex process that was started outside tmux.
-- The existing xlab-bash Running Shells feature is **not** a remote tmux
-  discovery feature. A native per-host Running Sessions UI is still pending.
-- Do not expose tmux sockets over the network or run privileged Docker containers.
-- Never interpolate arbitrary user-supplied shell commands into an SSH exec.
-  A future session API should use the existing encrypted host vault and
-  verified host keys, enforce authentication and validate session identifiers.
-- The helper launches only the allowlisted `codex` or `claude` commands.
+Regression tests exercise isolated local tmux and Git fixtures plus a simulated SSH/Proxmox target. Real Proxmox, all three installed AI agents, private GitHub Actions access, physical-device microphone permission, and end-to-end mobile push delivery require a configured deployment.

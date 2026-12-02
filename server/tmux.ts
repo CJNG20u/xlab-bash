@@ -6,11 +6,31 @@ import {
   listContainersCommand,
   readContainerList,
   readTmuxSessions,
+  quote,
   tmuxListScript,
   type RemoteResult,
 } from './proxmox.ts';
 
-async function runSavedHostCommand(hostId: string, command: string): Promise<RemoteResult> {
+const remoteQueue: (() => void)[] = [];
+let activeQueries = 0;
+
+export async function runSavedHostCommand(hostId: string, command: string): Promise<RemoteResult> {
+  if (activeQueries >= 6) {
+    if (remoteQueue.length >= 48) throw new Error('Remote queries are busy. Try again shortly.');
+    await new Promise<void>(resolve => remoteQueue.push(resolve));
+  } else {
+    activeQueries++;
+  }
+  try {
+    return await executeSavedHostCommand(hostId, command);
+  } finally {
+    const next = remoteQueue.shift();
+    if (next) next();
+    else activeQueries--;
+  }
+}
+
+async function executeSavedHostCommand(hostId: string, command: string): Promise<RemoteResult> {
   const saved = getHostWithSecrets(hostId);
   if (!saved) throw new Error('Saved host not found.');
   const { summary } = saved;
@@ -47,7 +67,7 @@ async function runSavedHostCommand(hostId: string, command: string): Promise<Rem
     client.on('error', err => finish(new Error('SSH connection failed or host key changed: ' + err.message)));
     client.on('close', () => finish(new Error('SSH connection closed before the query finished.')));
     client.on('ready', () => {
-      client.exec(command, { pty: false }, (err, stream) => {
+      client.exec(`sh -c ${quote(command)}`, { pty: false }, (err, stream) => {
         if (err) return finish(new Error('Unable to start the remote SSH command: ' + err.message));
         const stdout: Buffer[] = [];
         const stderr: Buffer[] = [];

@@ -67,6 +67,18 @@ Use **Detach** to disconnect the browser's tmux client. Under standard tmux sett
 
 This uses your existing SSH connection settings and needs tmux only inside the LXC container. It requires no container SSH server, additional ports, privileged Docker access or PVE configuration changes. **Sessions** on the host card continues to show tmux sessions on the SSH host itself.
 
+### AI command center
+
+Open **Agents** for tmux sessions on saved SSH hosts and running Proxmox containers. Save the Linux account used inside each container, then tap **Attach** to resume a session. The view refreshes 30 seconds after each scan. A detached session is still running remotely. Pane process names identify Codex, Claude Code, and Gemini CLI when visible to tmux.
+
+To start a session, pick a target, enter an absolute repository directory, choose an agent or Bash, and confirm **Launch and attach**. **Detect tools** checks the remote account’s noninteractive PATH. The browser remembers container usernames, recent directories, and the last agent used per target and account.
+
+Use **Git** on an attached tmux tab to inspect the active pane’s working directory. The panel shows the branch, working tree, recent commits, and staged and unstaged diffs. For GitHub origins, **Check Actions** lists recent workflow runs for the branch. Public repositories can be queried anonymously. For private repositories, set a fine-grained `GITHUB_ACTIONS_TOKEN` with read-only Actions access to the relevant repositories in the server environment. Keep the token out of source control. Git filters can execute commands during working-tree inspection, so configured clean or process filters disable that part of the panel.
+
+The terminal microphone opens an editable preview. Start recording explicitly, review the text, and select **Insert into terminal**. Submit the prompt using the regular keyboard when ready. Speech recognition depends on browser and OS support and may require HTTPS. Some browsers send audio to an external speech service. The normal keyboard remains available.
+
+Optional Web Push can deliver alerts after the app closes. Set `XLAB_PUBLIC_URL` to the app’s HTTPS origin, then enable each device under **Agents → Push notifications**. Agent events require separate hook setup. See [Agent hook setup and limitations](docs/agent-sessions.md#push-notifications).
+
 ## Install
 
 Every xlab app installs and updates the same way: clone the repo into `/opt`, copy the `.env`, and start the prebuilt GHCR image. Your data lives in `./data`.
@@ -93,6 +105,8 @@ docker compose pull && docker compose up -d
 ```
 
 `git pull` brings in any changes to `docker-compose.yml` and `.env.example` (your own `.env` and `./data` are never touched); `docker compose pull` gets the new image.
+
+For Web Push setup, GitHub credentials, and data-volume preservation during an upgrade, see [Docker upgrades](docs/agent-sessions.md#docker-upgrades).
 
 Images are built automatically for `linux/amd64` and `linux/arm64`. `:latest` follows `main`; every release also gets version tags (for example `:1.0.0`, `:1`), so you can pin one with `image: ghcr.io/cjng20u/xlab-bash:1.0.0`.
 

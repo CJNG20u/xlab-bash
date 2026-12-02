@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -202,7 +202,7 @@ test('connects via pct enter and attaches to an existing tmux session over a PTY
   assert.match(tmux('capture-pane', '-p', '-t', 'codex'), /input-from-phone/);
 });
 
-test('authenticated WebSocket opens an SSH exec PTY and forwards resize for a container attachment',
+test('authenticated SSH attaches to a container PTY, launches agents and scopes hook credentials',
   { skip: !hasPtyTools, timeout: 15000 }, async t => {
     const { default: { Server: SshServer } } = await import('ssh2');
     const { WebSocket } = await import('ws');
@@ -222,8 +222,13 @@ test('authenticated WebSocket opens an SSH exec PTY and forwards resize for a co
     read -r line
     printf 'pane received: %s\\n' "$line"
     ;;
+  new-session)
+    test "$TMUX_OWNER_CHECKED" = yes && test "$4" = agent-work || exit 3
+    printf '%s\n' "$7" > ${JSON.stringify(join(dir, 'hook-environment'))}
+    ;;
   *) exit 2 ;;
 esac`);
+    bin('codex', 'exit 0');
     const hostKey = generateKeyPairSync('rsa', {
       modulusLength: 2048,
       privateKeyEncoding: { type: 'pkcs1', format: 'pem' },
@@ -282,7 +287,7 @@ esac`);
     const app = spawn(process.execPath, ['--import', 'tsx', 'server.ts'], {
       env: {
         ...process.env, NODE_ENV: 'production', DATA_DIR: dir, PORT: String(address.port),
-        APP_USERNAME: 'admin', APP_PASSWORD: 'test-app-password',
+        APP_USERNAME: 'admin', APP_PASSWORD: 'test-app-password', XLAB_PUBLIC_URL: 'https://fixture.example.test',
       },
       stdio: ['ignore', 'pipe', 'pipe'],
     });
@@ -347,6 +352,31 @@ esac`);
     const nested = await fetch(base + path + '/113/tmux?user=uli', { headers });
     assert.equal(nested.status, 200);
     assert.deepEqual((await nested.json()).sessions, [{ name: 'work', windows: 1, attached: true, agents: ['Claude Code'] }]);
+
+    const agentTarget = { hostId: host.id, containerId: '113', username: 'uli' };
+    const post = (route: string, body: object, auth = headers) =>
+      fetch(base + route, { method: 'POST', headers: auth, body: JSON.stringify(body) });
+    assert.equal((await post('/api/agents/tools', agentTarget, { Authorization: '', 'Content-Type': 'application/json' })).status, 401);
+    const detected = await post('/api/agents/tools', agentTarget);
+    assert.equal(detected.status, 200);
+    const { tools } = await detected.json();
+    assert.ok(tools.includes('codex'));
+    assert.ok(tools.includes('bash'));
+    const invalidLaunch = await post('/api/agents/launch', { ...agentTarget, session: 'bad;echo', path: dir, tool: 'codex' });
+    assert.equal(invalidLaunch.status, 400);
+    const launched = await post('/api/agents/launch', { ...agentTarget, session: 'agent-work', path: dir, tool: 'codex' });
+    assert.equal(launched.status, 201, await launched.text());
+    const environment = readFileSync(join(dir, 'hook-environment'), 'utf8').trim();
+    assert.match(environment, /^XLAB_EVENT_TOKEN=/);
+    const hookToken = environment.slice('XLAB_EVENT_TOKEN='.length);
+    const hookHeaders = { Authorization: `Bearer ${hookToken}`, 'Content-Type': 'application/json' };
+    assert.equal((await fetch(base + '/api/hosts', { headers: hookHeaders })).status, 401);
+    assert.equal((await post('/api/agent-hook', { event: 'Stop' })).status, 401);
+    assert.equal((await post('/api/agent-hook', { event: 'Stop' }, hookHeaders)).status, 202);
+    assert.equal((await post('/api/agent-hook', { event: 'unknown' }, hookHeaders)).status, 204);
+    const key = await fetch(base + '/api/push/key', { headers });
+    assert.equal(key.status, 200);
+    assert.match((await key.json()).key, /^[A-Za-z0-9_-]{87}$/);
 
     send({ type: 'resize', cols: 101, rows: 44 });
     await waitFor(() => resizedPty?.cols === 101, diagnostics);

@@ -1,3 +1,6 @@
+import { RepositoryPanel } from './components/RepositoryPanel.tsx';
+import { VoicePrompt } from './components/VoicePrompt.tsx';
+import { AgentsView } from './components/AgentsView.tsx';
 import {
   Keyboard,
   KeyboardOff,
@@ -121,6 +124,8 @@ export default function App() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsTab, setSettingsTab] = useState<SettingsTab>('display');
   const [toast, setToast] = useState<string | null>(null);
+  const [pushLink, setPushLink] = useState(() => window.location.search);
+  const [repoTab, setRepoTab] = useState<string | null>(null);
   const [filesHost, setFilesHost] = useState<HostSummary | null>(null);
 
   const toastTimerRef = useRef<number | null>(null);
@@ -347,6 +352,34 @@ export default function App() {
     setActiveView(id);
   };
 
+  useEffect(() => {
+    if (!('serviceWorker' in navigator)) return;
+    const receive = (event: MessageEvent) => {
+      if (event.data?.type !== 'xlab-open-push' || typeof event.data.url !== 'string') return;
+      const url = new URL(event.data.url, window.location.origin);
+      if (url.origin === window.location.origin && url.pathname === '/') setPushLink(url.search);
+    };
+    navigator.serviceWorker.addEventListener('message', receive);
+    return () => navigator.serviceWorker.removeEventListener('message', receive);
+  }, []);
+
+  useEffect(() => {
+    if (!authStatus.authenticated || !pushLink || !hosts.length) return;
+    const params = new URLSearchParams(pushLink);
+    const host = hosts.find(item => item.id === params.get('host'));
+    const name = params.get('session');
+    const containerId = params.get('container');
+    const username = params.get('user');
+    setPushLink('');
+    if (!name || !/^[A-Za-z0-9_-]{1,64}$/.test(name)) return;
+    if (window.location.search === pushLink) window.history.replaceState(null, '', window.location.pathname);
+    if (!host) { setActiveView('agents'); showToast('The notification’s saved host is unavailable.'); return; }
+    if (containerId) {
+      if (!/^[1-9][0-9]{2,8}$/.test(containerId) || !username || !/^[A-Za-z_][A-Za-z0-9_.-]{0,31}$/.test(username)) return;
+      openContainer(host, { id: containerId, username, tmuxSession: name });
+    } else openTmuxSession(host, name);
+  }, [authStatus.authenticated, pushLink, hosts]);
+
   const closeSession = (sessionId: string, e?: React.MouseEvent) => {
     e?.stopPropagation();
     delete paneRefs.current[sessionId];
@@ -468,6 +501,8 @@ export default function App() {
     );
   }
 
+  const repoSession = activeSession?.container?.tmuxSession ?? activeSession?.tmuxSession;
+  const repoHost = hosts.find(host => host.id === activeSession?.hostId);
   const isTerminalActive = Boolean(activeSession);
 
   return (
@@ -491,6 +526,10 @@ export default function App() {
             <Server className="w-3.5 h-3.5 text-accent shrink-0" />
             <span className="font-mono-term font-semibold tracking-tight">xlab-bash</span>
           </button>
+
+          <button type="button" onClick={() => setActiveView('agents')}
+            aria-pressed={activeView === 'agents'}
+            className="min-h-11 shrink-0 rounded-lg px-3 text-sm hover:bg-zinc-900 aria-pressed:bg-zinc-800">Agents</button>
 
           {sessions.map((sess) => {
             const isTabActive = activeView === sess.id;
@@ -547,12 +586,15 @@ export default function App() {
 
         {/* Right: Compact Terminal & App Controls */}
         <div className="flex items-center gap-0.5 shrink-0">
-          {activeSession?.container?.tmuxSession && (
+          {(activeSession?.container?.tmuxSession || activeSession?.tmuxSession) && (
             <button type="button" onClick={() => closeSession(activeSession.id)}
               title="Disconnect from tmux" className="h-9 px-2 rounded-lg text-xs text-zinc-300 hover:bg-zinc-900">
               Detach
             </button>
           )}
+          {repoSession && repoHost && <button type="button" aria-label="Session repository"
+            onClick={() => setRepoTab(activeSession!.id)} className="min-h-11 rounded-lg px-2 text-xs hover:bg-zinc-900">Git</button>}
+          {activeSession?.status === 'connected' && <VoicePrompt key={activeSession.id} send={sendToActiveTerminal} />}
           {isTerminalActive && (
             <>
               {/* Font size +/- controls */}
@@ -656,6 +698,13 @@ export default function App() {
           />
         )}
 
+        {activeView === 'agents' && <AgentsView hosts={hosts} attach={(target, name) => {
+          const host = hosts.find(item => item.id === target.hostId);
+          if (!host) return;
+          if (target.containerId) openContainer(host, { id: target.containerId, username: target.username, tmuxSession: name });
+          else openTmuxSession(host, name);
+        }} />}
+
         {/* Persistent Open Terminal Sessions */}
         {sessions.map((session) => (
           <TerminalPane
@@ -675,6 +724,12 @@ export default function App() {
             onToast={showToast}
           />
         ))}
+
+        {activeSession && repoTab === activeSession.id && repoSession && repoHost && <RepositoryPanel
+          key={activeSession.id}
+          target={{ hostId: repoHost.id, containerId: activeSession.container?.id,
+            username: activeSession.container ? activeSession.container.username ?? 'root' : repoHost.username }}
+          session={repoSession} close={() => setRepoTab(null)} />}
 
         {/* Docked Quick Bar + Built-In Dev Keyboard when a terminal tab is active */}
         {isTerminalActive && settings.keyboardMode !== 'hidden' && (
