@@ -1,16 +1,24 @@
 @import "tailwindcss";
 @import "@xterm/xterm/css/xterm.css";
 
+@theme {
+  --color-zinc-950: #090909;
+  --color-zinc-900: #121212;
+  --color-zinc-800: #252525;
+  --color-zinc-700: #333333;
+  --color-zinc-500: #898989;
+}
+
 @layer base {
   :root {
     --font-sans: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
     --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-    --accent: #1db954;
-    --accent-hover: #1ed760;
-    --accent-fg: #000000;
-    --accent-text: #1ed760;
-    --accent-soft: rgba(29, 185, 84, 0.18);
-    --accent-border: rgba(29, 185, 84, 0.58);
+    --accent: #7c3aed;
+    --accent-hover: #6d28d9;
+    --accent-fg: #ffffff;
+    --accent-text: #c4b5fd;
+    --accent-soft: rgba(124, 58, 237, 0.14);
+    --accent-border: rgba(124, 58, 237, 0.42);
   }
 
   html,
@@ -26,6 +34,15 @@
     font-family: var(--font-sans);
     overscroll-behavior: none;
     -webkit-tap-highlight-color: transparent;
+  }
+
+  h1, h2, h3, .font-display {
+    font-family: 'Outfit', var(--font-sans);
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--accent-text);
+    outline-offset: 2px;
   }
 
   input[type="range"],
@@ -163,4 +180,27 @@
 .xb-select-layer ::selection {
   background-color: var(--accent-border);
   color: transparent;
+}
+
+.workspace {
+  height: var(--workspace-height, 100dvh);
+  margin-top: var(--workspace-offset, 0px);
+  padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px)
+    0 env(safe-area-inset-left, 0px);
+}
+
+.workspace-nav [aria-current="page"] {
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+.pt-safe {
+  padding-top: env(safe-area-inset-top, 0px);
 }

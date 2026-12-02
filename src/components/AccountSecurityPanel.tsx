@@ -169,7 +169,7 @@ export const AccountSecurityPanel: React.FC<AccountSecurityPanelProps> = ({
                   )}
                   <button
                     type="button"
-                    onClick={() => endShell(s.key)}
+                    onClick={() => { if (window.confirm(`End shell "${s.label}"?`)) void endShell(s.key); }}
                     className="h-8 px-2.5 rounded-lg border border-zinc-800 text-xs text-red-400 inline-flex items-center gap-1 hover:bg-red-950/30"
                   >
                     <Square className="w-3 h-3" /> End

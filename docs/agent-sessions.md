@@ -57,4 +57,21 @@ If you deploy the published image, use `docker compose pull` followed by `docker
 
 ## Verification notes
 
-Regression tests exercise isolated local tmux and Git fixtures plus a simulated SSH/Proxmox target. Real Proxmox, all three installed AI agents, private GitHub Actions access, physical-device microphone permission, and end-to-end mobile push delivery require a configured deployment.
+Run the TypeScript check, production build, and isolated API/SSH/tmux tests with:
+
+```sh
+npm run lint
+npm run build
+npm test
+```
+
+The optional Chromium regression uses a disposable SQLite database and loopback SSH server. Install Playwright in a temporary directory and run it from the repository root after building:
+
+```sh
+browser_tools=$(mktemp -d)
+npm install --prefix "$browser_tools" playwright
+"$browser_tools/node_modules/.bin/playwright" install chromium
+NODE_PATH="$browser_tools/node_modules" node tests/workspace.browser.mjs
+```
+
+The browser suite checks login, agent identity and attachment, persisted accent settings, fingerprint verification, terminal preservation across navigation, file browser entry, responsive layouts, and PWA registration. The host’s tmux session listing is supplied by a browser fixture. Backend regression tests exercise isolated local tmux and Git fixtures plus a simulated SSH/Proxmox target. Real Proxmox, all three installed AI agents, private GitHub Actions access, physical-device microphone permission, and end-to-end mobile push delivery require a configured deployment.

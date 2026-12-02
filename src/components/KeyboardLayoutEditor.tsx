@@ -208,7 +208,7 @@ export const KeyboardLayoutEditor: React.FC<KeyboardLayoutEditorProps> = ({
   };
 
   const handleDeleteLayout = async () => {
-    if (!currentRecord || currentRecord.isDefault) return;
+    if (!currentRecord || currentRecord.isDefault || !window.confirm(`Delete keyboard layout "${currentRecord.name}"?`)) return;
     try {
       await api.deleteLayout(currentRecord.id);
       const nextList = layouts.filter((l) => l.id !== currentRecord.id);

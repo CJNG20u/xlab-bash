@@ -3,6 +3,7 @@ import {
   FolderOpen,
   KeyRound,
   Lock,
+  Ellipsis,
   Pencil,
   Play,
   Plus,
@@ -26,6 +27,8 @@ interface HostsViewProps {
   onConnectTmux: (host: HostSummary, name: string) => void;
   onConnectContainer: (host: HostSummary, target: ContainerTerminalTarget) => void;
   onConnectQuick: (target: QuickConnectTarget) => void;
+  quickConnectOpen: boolean;
+  setQuickConnectOpen: (open: boolean) => void;
   onOpenFiles: (host: HostSummary) => void;
   onToast: (message: string) => void;
 }
@@ -64,6 +67,8 @@ export const HostsView: React.FC<HostsViewProps> = ({
   onConnectContainer,
   onOpenFiles,
   onConnectQuick,
+  quickConnectOpen,
+  setQuickConnectOpen,
   onToast,
 }) => {
   const [containerHost, setContainerHost] = useState<HostSummary | null>(null);
@@ -104,10 +109,8 @@ export const HostsView: React.FC<HostsViewProps> = ({
   const [form, setForm] = useState<HostFormState>(EMPTY_FORM);
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
-  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
   // Quick Connect state
-  const [qcOpen, setQcOpen] = useState(false);
   const [qcHost, setQcHost] = useState('');
   const [qcPort, setQcPort] = useState('22');
   const [qcUser, setQcUser] = useState('root');
@@ -178,7 +181,6 @@ export const HostsView: React.FC<HostsViewProps> = ({
     try {
       await api.deleteHost(id);
       onHostsChange(hosts.filter((h) => h.id !== id));
-      setConfirmDeleteId(null);
       onToast('Host removed');
     } catch (err) {
       onToast(err instanceof ApiError ? err.message : 'Failed to delete host');
@@ -208,18 +210,18 @@ export const HostsView: React.FC<HostsViewProps> = ({
         {/* Header Row */}
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div>
-            <h1 className="text-xl sm:text-2xl font-semibold tracking-tight text-zinc-50">
+            <h1 className="text-3xl font-semibold tracking-tight text-zinc-50">
               SSH Hosts
             </h1>
             <p className="mt-1 text-xs sm:text-sm text-zinc-400">
               Direct ssh2 PTY sessions · AES-256 encrypted backend vault
             </p>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <PWAInstallButton compact />
             <button
               type="button"
-              onClick={() => setQcOpen((v) => !v)}
+              onClick={() => setQuickConnectOpen(!quickConnectOpen)}
               className="h-10 px-3.5 rounded-xl border border-zinc-800 bg-zinc-950 text-xs sm:text-sm font-medium text-zinc-200 hover:bg-zinc-900 inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition"
             >
               <Zap className="w-4 h-4 text-amber-400" />
@@ -251,7 +253,7 @@ export const HostsView: React.FC<HostsViewProps> = ({
         )}
 
         {/* Quick Connect Panel */}
-        {qcOpen && (
+        {quickConnectOpen && (
           <form
             onSubmit={handleQuickConnectSubmit}
             className="rounded-2xl border border-zinc-800 bg-zinc-950 p-4 sm:p-5 space-y-4"
@@ -260,7 +262,7 @@ export const HostsView: React.FC<HostsViewProps> = ({
               <h2 className="text-sm font-semibold text-zinc-100">Quick Connect (Not Saved)</h2>
               <button
                 type="button"
-                onClick={() => setQcOpen(false)}
+                onClick={() => setQuickConnectOpen(false)}
                 className="p-1 text-zinc-500 hover:text-zinc-200"
                 aria-label="Close quick connect"
               >
@@ -408,35 +410,30 @@ export const HostsView: React.FC<HostsViewProps> = ({
               >
                 <div className="min-w-0">
                   <div className="flex items-start justify-between gap-2">
-                    <h3 className="text-base font-semibold text-zinc-100 truncate">{h.name}</h3>
-                    <div className="flex items-center gap-0.5 shrink-0">
-                      <button
-                        type="button"
-                        onClick={() => openEditModal(h)}
-                        className="w-8 h-8 rounded-lg flex items-center justify-center text-zinc-400 hover:text-zinc-100 hover:bg-zinc-900 transition"
-                        aria-label={`Edit ${h.name}`}
-                      >
-                        <Pencil className="w-3.5 h-3.5" />
-                      </button>
-                      {confirmDeleteId === h.id ? (
-                        <button
-                          type="button"
-                          onClick={() => handleDelete(h.id)}
-                          className="h-8 px-2.5 rounded-lg bg-red-600 text-white text-xs font-medium hover:bg-red-500 transition"
-                        >
-                          Confirm
-                        </button>
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={() => setConfirmDeleteId(h.id)}
-                          className="w-8 h-8 rounded-lg flex items-center justify-center text-zinc-400 hover:text-red-400 hover:bg-zinc-900 transition"
-                          aria-label={`Delete ${h.name}`}
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      )}
+                    <div className="flex min-w-0 items-center gap-3">
+                      <span className="btn-accent-soft grid size-10 shrink-0 place-items-center rounded-xl border">
+                        <Server size={18} aria-hidden="true" />
+                      </span>
+                      <h3 className="truncate text-lg font-semibold">{h.name}</h3>
                     </div>
+                    <details className="group relative shrink-0">
+                      <summary aria-label={`Actions for ${h.name}`}
+                        className="grid size-11 cursor-pointer list-none place-items-center rounded-xl text-zinc-400 hover:bg-zinc-900">
+                        <Ellipsis size={18} />
+                      </summary>
+                      <div className="absolute right-0 z-10 grid w-36 rounded-xl border border-zinc-800 bg-zinc-900 p-1 shadow-xl">
+                        <button type="button" className="flex min-h-11 items-center gap-2 rounded-lg px-2 text-sm hover:bg-black"
+                          onClick={event => {
+                            event.currentTarget.closest('details')?.removeAttribute('open');
+                            openEditModal(h);
+                          }}><Pencil size={16} />Edit host</button>
+                        <button type="button" className="flex min-h-11 items-center gap-2 rounded-lg px-2 text-sm text-red-400 hover:bg-black"
+                          onClick={event => {
+                            event.currentTarget.closest('details')?.removeAttribute('open');
+                            if (window.confirm(`Delete saved host "${h.name}"?`)) void handleDelete(h.id);
+                          }}><Trash2 size={16} />Delete host</button>
+                      </div>
+                    </details>
                   </div>
 
                   <div className="mt-1 text-xs font-mono-term text-zinc-300 truncate">

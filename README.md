@@ -8,7 +8,7 @@
 
 <p align="center"><a href="#install">Install</a> · <a href="#key-features">Features</a> · <a href="#login--security">Security</a> · <a href="#reverse-proxy-caddy">Caddy</a> · <a href="#mobile-controls--gestures">Gestures</a> · <a href="#uninstall">Uninstall</a></p>
 
-Self-hosted, mobile-first web SSH terminal & PWA with a pure-black full-screen terminal, a built-in developer keyboard, an encrypted host vault and secure login. Built for driving Proxmox nodes, LXC containers and Linux servers from an Android phone.
+Self-hosted, mobile-first web SSH terminal & PWA with a pure-black full-screen terminal, a built-in developer keyboard, an encrypted host vault and secure login. Manage Proxmox nodes, LXC containers and Linux servers from Android, iOS, or desktop browsers.
 
 [![Docker image](https://github.com/CJNG20u/xlab-bash/actions/workflows/docker-publish.yml/badge.svg)](https://github.com/CJNG20u/xlab-bash/pkgs/container/xlab-bash)
 
@@ -17,7 +17,13 @@ Self-hosted, mobile-first web SSH terminal & PWA with a pure-black full-screen t
 ```bash
 docker pull ghcr.io/cjng20u/xlab-bash:latest
 ```
-<img width="426" height="864" alt="image" src="https://github.com/user-attachments/assets/49a141a3-a192-4fef-8bb5-469a1958f79f" />
+## AMOLED workspace
+
+Use the **Agents**, **Hosts**, **Terminal**, **Files**, and **Settings** navigation at the bottom on mobile or in the desktop header. Switching views keeps open terminals mounted. Return to **Terminal** to pick up your most recent tab.
+
+Choose Electric Violet, Cyber Cyan, Solar Orange, Crimson Red, Classic Emerald, or Monochrome under **Settings → Display → Accent theme**. Previously saved accent choices are still available. Accent, terminal palette, and font size can be set independently.
+
+Open **Hosts** to add a saved SSH host or use Quick Connect. The **Files** view opens SFTP on a saved host after you verify its SSH key in a terminal. See the [UI compatibility checklist](docs/ui-compatibility.md) for the production interfaces covered by the redesign.
 
 ## Why xlab-bash?
 
@@ -69,11 +75,11 @@ This uses your existing SSH connection settings and needs tmux only inside the L
 
 ### AI command center
 
-Open **Agents** for tmux sessions on saved SSH hosts and running Proxmox containers. Save the Linux account used inside each container, then tap **Attach** to resume a session. The view refreshes 30 seconds after each scan. A detached session is still running remotely. Pane process names identify Codex, Claude Code, and Gemini CLI when visible to tmux.
+Open **Agents** for tmux sessions on saved SSH hosts and running Proxmox containers. Save the Linux account used inside each container, then tap **Attach** to resume a session. The view refreshes 30 seconds after each scan. Search by session, target, or agent and filter by tmux attachment. Pane process names identify Codex, Claude Code, and Gemini CLI when visible to tmux. The attachment label reports tmux clients. The dashboard shows **Activity: Unknown** because the server currently has no live activity feed.
 
-To start a session, pick a target, enter an absolute repository directory, choose an agent or Bash, and confirm **Launch and attach**. **Detect tools** checks the remote account’s noninteractive PATH. The browser remembers container usernames, recent directories, and the last agent used per target and account.
+To start a session, open **New session**, pick a target, enter an absolute repository directory, choose an agent or Bash, and confirm **Launch and attach**. **Detect tools** checks the remote account’s noninteractive PATH. The browser remembers container usernames, recent directories, and the last agent used per target and account.
 
-Use **Git** on an attached tmux tab to inspect the active pane’s working directory. The panel shows the branch, working tree, recent commits, and staged and unstaged diffs. For GitHub origins, **Check Actions** lists recent workflow runs for the branch. Public repositories can be queried anonymously. For private repositories, set a fine-grained `GITHUB_ACTIONS_TOKEN` with read-only Actions access to the relevant repositories in the server environment. Keep the token out of source control. Git filters can execute commands during working-tree inspection, so configured clean or process filters disable that part of the panel.
+Use **Git** on an Agents session card or an attached tmux tab to inspect the active pane’s working directory. The panel shows the branch, working tree, recent commits, and staged and unstaged diffs. For GitHub origins, **Check Actions** lists recent workflow runs for the branch. Public repositories can be queried anonymously. For private repositories, set a fine-grained `GITHUB_ACTIONS_TOKEN` with read-only Actions access to the relevant repositories in the server environment. Keep the token out of source control. Git filters can execute commands during working-tree inspection, so configured clean or process filters disable that part of the panel.
 
 The terminal microphone opens an editable preview. Start recording explicitly, review the text, and select **Insert into terminal**. Submit the prompt using the regular keyboard when ready. Speech recognition depends on browser and OS support and may require HTTPS. Some browsers send audio to an external speech service. The normal keyboard remains available.
 
@@ -100,8 +106,10 @@ No keys to generate: on first start xlab-bash creates its encryption key and ses
 
 ```bash
 cd /opt/xlab-bash
-git pull
-docker compose pull && docker compose up -d
+git pull --ff-only origin main
+docker compose pull xlab-bash
+docker compose up -d xlab-bash
+docker compose ps xlab-bash
 ```
 
 `git pull` brings in any changes to `docker-compose.yml` and `.env.example` (your own `.env` and `./data` are never touched); `docker compose pull` gets the new image.
@@ -193,7 +201,7 @@ Keep `TRUST_PROXY=1` in `.env` (see [Login & Security](#login--security)).
 ## Installing as a Full-Screen App on Android (PWA)
 
 1. Open your HTTPS xlab-bash URL (e.g. `https://ssh.example.com`) in Chrome on Android.
-2. Tap **Install App** in the header or Settings panel (or Chrome menu → *Add to Home screen*).
+2. Tap **Install App** in Hosts or the Settings panel (or Chrome menu → *Add to Home screen*).
 3. Launch xlab-bash from your home screen for full-screen OLED-black terminal mode without browser bars.
 
 ---

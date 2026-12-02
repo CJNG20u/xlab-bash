@@ -60,6 +60,7 @@ export interface ShellSessionInfo {
   target: string;
   hostId?: string;
   container?: ContainerTerminalTarget;
+  tmuxSession?: string;
   attached: boolean;
   createdAt: number;
   lastActivity: number;
@@ -86,7 +87,8 @@ class ShellSession {
     readonly label: string,
     readonly target: string,
     readonly hostId?: string,
-    readonly container?: ContainerTerminalTarget
+    readonly container?: ContainerTerminalTarget,
+    readonly tmuxSession?: string
   ) {}
 
   info(): ShellSessionInfo {
@@ -96,6 +98,7 @@ class ShellSession {
       target: this.target,
       hostId: this.hostId,
       container: this.container,
+      tmuxSession: this.tmuxSession,
       attached: Boolean(this.ws),
       createdAt: this.createdAt,
       lastActivity: this.lastActivity,
@@ -543,7 +546,8 @@ export function attachSshWebSocketServer(wss: WebSocketServer): void {
         container ? `${label} · LXC ${container.id}${container.tmuxSession ? ` · ${container.tmuxSession}` : ''}` : label,
         `${targetUsername}@${targetHost}:${targetPort}`,
         hostId,
-        container
+        container,
+        tmuxName
       );
       sessions.set(current.key, current);
       current.attach(ws);

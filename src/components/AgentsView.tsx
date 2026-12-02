@@ -1,6 +1,7 @@
 import { PushPreferences } from './PushPreferences.tsx';
 import { useEffect, useRef, useState } from 'react';
-import { Bot, RefreshCw } from 'lucide-react';
+import { Asterisk, Bot, CircleHelp, CodeXml, Play, RefreshCw, Sparkle, Terminal } from 'lucide-react';
+import { RepositoryPanel } from './RepositoryPanel.tsx';
 import { api, request } from '../lib/api.ts';
 import type { HostSummary, TmuxSession } from '../types/index.ts';
 
@@ -17,7 +18,13 @@ interface TargetRow extends AgentTarget {
   error?: string;
 }
 
-const labels: Record<string, string> = { codex: 'Codex', claude: 'Claude Code', gemini: 'Gemini CLI', bash: 'Bash' };
+const agents = {
+  codex: { label: 'Codex', color: '#22d3ee', Icon: CodeXml },
+  claude: { label: 'Claude Code', color: '#f97316', Icon: Asterisk },
+  gemini: { label: 'Gemini CLI', color: '#a78bfa', Icon: Sparkle },
+  bash: { label: 'Bash', color: '#d4d4d8', Icon: Terminal },
+};
+const labels: Record<string, string> = Object.fromEntries(Object.entries(agents).map(([id, agent]) => [id, agent.label]));
 const button = 'min-h-11 rounded-lg border border-zinc-700 px-3 disabled:opacity-40 hover:bg-zinc-900';
 const field = 'min-h-11 w-full rounded-lg border border-zinc-700 bg-black px-3 text-white';
 const keyOf = (row: AgentTarget) => JSON.stringify([row.hostId, row.containerId ?? '']);
@@ -43,6 +50,10 @@ export function AgentsView({ hosts, attach }: {
   const [recent, setRecent] = useState(() => load<Record<string, { paths: string[]; tool: string }>>('xlab-agent-launch', {}));
   const [rows, setRows] = useState<TargetRow[]>([]);
   const [refresh, setRefresh] = useState(0);
+  const [search, setSearch] = useState('');
+  const [attachment, setAttachment] = useState('all');
+  const [repository, setRepository] = useState<{ target: AgentTarget; session: string }>();
+  const [launchOpen, setLaunchOpen] = useState(false);
   const [selected, setSelected] = useState('');
   const [draftUser, setDraftUser] = useState<string>();
   const [path, setPath] = useState('');
@@ -146,15 +157,38 @@ export function AgentsView({ hosts, attach }: {
     finally { launchLock.current = false; setBusy(false); }
   }
 
-  return <section className="flex-1 overflow-y-auto p-4 text-zinc-100">
-    <div className="mx-auto max-w-4xl space-y-5">
-      <div className="flex items-center justify-between gap-3">
-        <h1 className="flex items-center gap-2 text-xl font-semibold"><Bot size={22} /> Agents</h1>
-        <button className={button} onClick={() => setRefresh(value => value + 1)}><RefreshCw size={16} className="mr-2 inline" />Refresh</button>
+  const sessionCount = rows.reduce((total, row) => total + (row.sessions?.length ?? 0), 0);
+  const attachedCount = rows.reduce((total, row) => total + (row.sessions?.filter(item => item.attached).length ?? 0), 0);
+  const searchText = search.trim().toLowerCase();
+  const matchingSessions = (row: TargetRow) => row.sessions?.filter(item =>
+    (attachment === 'all' || item.attached === (attachment === 'attached')) &&
+    [describe(row), item.name, ...(item.agents ?? [])].join(' ').toLowerCase().includes(searchText));
+
+  return <section className="min-h-0 flex-1 overflow-y-auto px-4 py-6 text-zinc-100 sm:p-8">
+    <div className="mx-auto max-w-6xl space-y-5">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h1 className="flex items-center gap-3 text-3xl font-semibold tracking-tight">
+          <span className="btn-accent-soft grid size-11 place-items-center rounded-xl border"><Bot size={22} /></span>
+          Agents
+        </h1>
+        <div className="flex flex-wrap gap-2">
+          <button className={button} onClick={() => setRefresh(value => value + 1)}><RefreshCw size={16} className="mr-2 inline" />Refresh</button>
+          <button type="button" aria-expanded={launchOpen} aria-controls="agent-launch"
+            className="btn-accent inline-flex min-h-11 items-center gap-2 rounded-xl px-4 font-semibold"
+            onClick={() => setLaunchOpen(value => !value)}><Play size={16} />New session</button>
+        </div>
       </div>
-      <form onSubmit={event => { event.preventDefault(); void execute(true); }} className="space-y-3 rounded-xl border border-zinc-800 p-4">
+      <dl className="grid grid-cols-3 gap-px overflow-hidden rounded-2xl border border-zinc-800 bg-zinc-800">
+        {[['Sessions', sessionCount], ['Attached', attachedCount], ['Detached', sessionCount - attachedCount]].map(([label, count]) =>
+          <div key={label} className="bg-zinc-950 p-3 sm:p-4">
+            <dt className="text-sm text-zinc-400">{label}</dt>
+            <dd className="font-mono-term text-xl font-semibold">{count}</dd>
+          </div>)}
+      </dl>
+      <form id="agent-launch" hidden={!launchOpen} onSubmit={event => { event.preventDefault(); void execute(true); }}
+        className="space-y-3 rounded-2xl border border-zinc-800 bg-zinc-950 p-4">
         <h2 className="font-semibold">Launch a session</h2>
-        <fieldset disabled={busy} className="grid gap-3 sm:grid-cols-2">
+        <fieldset disabled={busy} className="grid gap-3 text-sm sm:grid-cols-2 [&>label]:min-w-0">
           <label>Target<select required className={field} value={selected} onChange={event => { setSelected(event.target.value); setDraftUser(undefined); }}>
             <option value="">Select a saved host or container</option>
             {rows.map(row => <option key={keyOf(row)} value={keyOf(row)}>{describe(row)}</option>)}
@@ -165,20 +199,39 @@ export function AgentsView({ hosts, attach }: {
           <label>Repository directory<input className={field} required value={path} list="agent-paths" placeholder="/home/user/project" onChange={event => setPath(event.target.value)} /></label>
           <datalist id="agent-paths">{preference?.paths.map(item => <option key={item} value={item} />)}</datalist>
           <label>Session name<input className={field} required pattern="[A-Za-z0-9_\\-]{1,64}" value={session} onChange={event => setSession(event.target.value)} /></label>
-          <label>Agent<select className={field} value={tool} onChange={event => setTool(event.target.value)}>
-            {Object.entries(labels).map(([id, label]) => <option key={id} value={id} disabled={installed !== undefined && !installed.includes(id)}>{label}</option>)}
-          </select></label>
+          <fieldset className="grid grid-cols-2 gap-2 sm:col-span-2 sm:grid-cols-4">
+            <legend className="mb-2">Agent</legend>
+            {Object.entries(agents).map(([id, { label, color, Icon }]) =>
+              <label key={id} className="relative min-w-0">
+                <input type="radio" name="agent" value={id} checked={tool === id}
+                  onChange={() => setTool(id)} disabled={installed !== undefined && !installed.includes(id)}
+                  className="peer sr-only" />
+                <span className="flex min-h-12 cursor-pointer items-center gap-2 rounded-xl border border-zinc-800 px-2 peer-checked:border-current peer-checked:bg-zinc-900 peer-focus-visible:outline-2 peer-disabled:cursor-not-allowed peer-disabled:opacity-40"
+                  style={{ color }}><Icon size={17} className="shrink-0" />{label}</span>
+              </label>)}
+          </fieldset>
           <div className="flex flex-wrap items-end gap-2">
             <button type="button" className={button} disabled={!target || !validUser} onClick={() => void execute(false)}>Detect tools</button>
-            <button className={button} disabled={!target || !validUser || (installed !== undefined && !installed.includes(tool))}>Launch and attach</button>
+            <button className="btn-accent min-h-11 rounded-xl px-3 font-semibold disabled:opacity-40" disabled={!target || !validUser || (installed !== undefined && !installed.includes(tool))}>Launch and attach</button>
           </div>
         </fieldset>
         {message && <p role="status" className="text-sm text-zinc-300">{message}</p>}
       </form>
-      <PushPreferences />
+      {hosts.length > 0 && <div className="grid gap-2 sm:grid-cols-[1fr_12rem]">
+        <input type="search" aria-label="Search sessions" placeholder="Search sessions"
+          className={field} value={search} onChange={event => setSearch(event.target.value)} />
+        <select aria-label="Filter tmux attachment" className={field} value={attachment} onChange={event => setAttachment(event.target.value)}>
+          <option value="all">All sessions</option>
+          <option value="attached">Attached</option>
+          <option value="detached">Detached</option>
+        </select>
+      </div>}
+      {(searchText || attachment !== 'all') && !rows.some(row => matchingSessions(row)?.length) &&
+        <p role="status" className="text-zinc-400">No matching sessions.</p>}
       {!hosts.length && <p className="text-zinc-400">Save an SSH host to discover agents.</p>}
       {hosts.length > 0 && !rows.length && <p role="status" className="text-zinc-400">Discovering sessions…</p>}
-      {rows.map(row => <article className="space-y-2 rounded-xl border border-zinc-800 p-4" key={keyOf(row)}>
+      {rows.filter(row => (!searchText && attachment === 'all') || matchingSessions(row)?.length).map(row =>
+        <article className="min-w-0 space-y-3 rounded-2xl border border-zinc-800 bg-zinc-950 p-4" key={keyOf(row)}>
         <h2 className="break-words font-semibold">{describe(row)}</h2>
         {row.containerId && <form className="flex flex-wrap items-end gap-2" onSubmit={event => {
           event.preventDefault();
@@ -191,13 +244,28 @@ export function AgentsView({ hosts, attach }: {
         </form>}
         {row.error && <p className="break-words text-sm text-amber-300">{row.sessions ? row.error : `Unavailable · ${row.error}`}</p>}
         {row.sessions?.length === 0 && <p className="text-sm text-zinc-400">No sessions</p>}
-        {(!row.containerId || row.username === (users[keyOf(row)] ?? 'root')) && row.sessions?.map(item => <div key={item.name} className="flex items-center justify-between gap-2 border-t border-zinc-800 pt-2">
-          <div className="min-w-0 break-words"><strong>{item.name}</strong>
-            <div className="text-sm text-zinc-400">{item.agents?.join(', ') || 'Agent unidentified'} · {item.attached ? 'Attached' : 'Detached'}</div>
+        {(!row.containerId || row.username === (users[keyOf(row)] ?? 'root')) && matchingSessions(row)?.map(item => <div key={item.name}
+          className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-zinc-800 bg-black p-3">
+          <div className="min-w-0 space-y-2 break-words">
+            <h3 className="text-lg font-semibold">{item.name}</h3>
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              {Object.values(agents).filter(agent => item.agents?.includes(agent.label)).map(({ label, color, Icon }) =>
+                <span key={label} className="inline-flex items-center gap-1 rounded-lg border border-current px-2 py-1" style={{ color }}>
+                  <Icon size={14} />{label}
+                </span>)}
+              {!item.agents?.length && <span className="text-zinc-400">Agent unidentified</span>}
+              <span className="rounded-lg bg-zinc-900 px-2 py-1 text-zinc-200">tmux {item.attached ? 'Attached' : 'Detached'}</span>
+              <span className="inline-flex items-center gap-1 text-zinc-400"><CircleHelp size={14} />Activity: Unknown</span>
+            </div>
           </div>
-          <button className={button} onClick={() => attach(row, item.name)}>Attach</button>
+          <div className="flex gap-2">
+            <button className={button} onClick={() => setRepository({ target: { hostId: row.hostId, containerId: row.containerId, username: row.username }, session: item.name })}>Git</button>
+            <button className="btn-accent min-h-11 rounded-xl px-4 font-semibold" onClick={() => attach(row, item.name)}>Attach</button>
+          </div>
         </div>)}
       </article>)}
+      <PushPreferences />
     </div>
+    {repository && <RepositoryPanel target={repository.target} session={repository.session} close={() => setRepository(undefined)} />}
   </section>;
 }

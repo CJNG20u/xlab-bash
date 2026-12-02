@@ -19,7 +19,7 @@ export const DEFAULT_QUICK_BAR_ITEMS: QuickBarItem[] = [
 export const DEFAULT_SETTINGS: AppSettings = {
   fontSize: 14,
   terminalTheme: 'fish-vivid',
-  accentTheme: 'spotify-green',
+  accentTheme: 'violet',
   keyboardHeight: 330,
   keyboardMode: 'dev',
   hapticEnabled: true,

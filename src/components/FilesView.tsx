@@ -198,9 +198,9 @@ export const FilesView: React.FC<FilesViewProps> = ({ host, onClose, onToast }) 
   const crumbs = (currentPath || '').split('/').filter(Boolean);
 
   return (
-    <div className="fixed inset-0 z-40 bg-black flex flex-col" role="dialog" aria-label={`Files on ${host.name}`}>
+    <div className="absolute inset-0 z-40 flex flex-col bg-black pt-safe pb-safe" role="dialog" aria-label={`Files on ${host.name}`}>
       {/* Header */}
-      <div className="h-12 shrink-0 flex items-center gap-1 px-2 border-b border-zinc-800 bg-[#09090b]">
+      <div className="h-12 shrink-0 flex items-center gap-1 px-2 border-b border-zinc-800 bg-black">
         <button
           type="button"
           onClick={onClose}

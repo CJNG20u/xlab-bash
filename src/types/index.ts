@@ -186,6 +186,7 @@ export interface ShellSessionInfo {
   target: string;
   hostId?: string;
   container?: ContainerTerminalTarget;
+  tmuxSession?: string;
   attached: boolean;
   createdAt: number;
   lastActivity: number;

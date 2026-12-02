@@ -1,16 +1,19 @@
 import { RepositoryPanel } from './components/RepositoryPanel.tsx';
+import { WorkspaceNav, type WorkspaceDestination } from './components/WorkspaceNav.tsx';
+import { useWorkspaceViewport } from './hooks/useWorkspaceViewport.ts';
 import { VoicePrompt } from './components/VoicePrompt.tsx';
 import { AgentsView } from './components/AgentsView.tsx';
 import {
+  FolderOpen,
   Keyboard,
   KeyboardOff,
   Minus,
   Plus,
   Search,
-  Server,
-  Settings,
+  Terminal,
   Smartphone,
   X,
+  Zap,
 } from 'lucide-react';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AuthScreen } from './components/AuthScreen.tsx';
@@ -50,6 +53,7 @@ interface StoredTab {
   subtitle: string;
   hostId?: string;
   container?: ContainerTerminalTarget;
+  tmuxSession?: string;
   sessionKey: string;
 }
 
@@ -66,6 +70,7 @@ function loadStoredTabs(): TerminalSession[] {
         subtitle: t.subtitle,
         hostId: t.hostId,
         container: t.container,
+        tmuxSession: t.tmuxSession,
         sessionKey: t.sessionKey,
         status: 'connecting' as const,
         reconnectAttempt: 0,
@@ -86,6 +91,7 @@ function saveStoredTabs(sessions: TerminalSession[]): void {
         subtitle: s.subtitle,
         hostId: s.hostId,
         container: s.container,
+        tmuxSession: s.tmuxSession,
         sessionKey: s.sessionKey!,
       }));
     window.localStorage.setItem(TABS_STORAGE_KEY, JSON.stringify(tabs));
@@ -111,6 +117,8 @@ export default function App() {
     envAuthActive: false,
   });
 
+  const workspaceRef = useWorkspaceViewport(authStatus.authenticated);
+  const lastTerminal = useRef<string | null>(null);
   const [hosts, setHosts] = useState<HostSummary[]>([]);
   const [snippets, setSnippets] = useState<SnippetItem[]>([]);
   const [layouts, setLayouts] = useState<KeyboardLayoutRecord[]>([]);
@@ -120,12 +128,13 @@ export default function App() {
   const [tabsRestored, setTabsRestored] = useState(false);
   // Message for the sign-in screen when the login ran out while the app was open
   const [signedOutNotice, setSignedOutNotice] = useState<string | null>(null);
-  const [activeView, setActiveView] = useState<'hosts' | string>('hosts');
+  const [activeView, setActiveView] = useState<string>('agents');
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsTab, setSettingsTab] = useState<SettingsTab>('display');
   const [toast, setToast] = useState<string | null>(null);
   const [pushLink, setPushLink] = useState(() => window.location.search);
   const [repoTab, setRepoTab] = useState<string | null>(null);
+  const [quickConnectOpen, setQuickConnectOpen] = useState(false);
   const [filesHost, setFilesHost] = useState<HostSummary | null>(null);
 
   const toastTimerRef = useRef<number | null>(null);
@@ -269,6 +278,7 @@ export default function App() {
         subtitle: info.target,
         hostId: info.hostId,
         container: info.container,
+        tmuxSession: info.tmuxSession,
         sessionKey: info.key,
         status: 'connecting',
         reconnectAttempt: 0,
@@ -382,6 +392,11 @@ export default function App() {
 
   const closeSession = (sessionId: string, e?: React.MouseEvent) => {
     e?.stopPropagation();
+    const session = sessions.find(item => item.id === sessionId);
+    if (!session) return;
+    if (!session.tmuxSession && !session.container?.tmuxSession && session.sessionKey &&
+      !window.confirm(`End shell "${session.title}"?`)) return;
+
     delete paneRefs.current[sessionId];
     setSessions((prev) => {
       const idx = prev.findIndex((s) => s.id === sessionId);
@@ -444,6 +459,10 @@ export default function App() {
     () => (activeView === 'hosts' ? null : sessions.find((s) => s.id === activeView) || null),
     [activeView, sessions]
   );
+  useEffect(() => {
+    if (activeSession) lastTerminal.current = activeSession.id;
+  }, [activeSession]);
+
 
   const activeLayout = useMemo(() => {
     const found = layouts.find((l) => l.id === settings.activeLayoutId);
@@ -505,32 +524,37 @@ export default function App() {
   const repoHost = hosts.find(host => host.id === activeSession?.hostId);
   const isTerminalActive = Boolean(activeSession);
 
+  function selectDestination(destination: WorkspaceDestination) {
+    if (destination === 'settings') {
+      setSettingsTab('display');
+      setSettingsOpen(true);
+    } else if (destination === 'terminal') {
+      const recent = sessions.find(session => session.id === lastTerminal.current);
+      setActiveView(recent?.id ?? sessions[0]?.id ?? 'terminal');
+    } else {
+      setActiveView(destination);
+    }
+  }
+
+  const currentDestination = settingsOpen ? 'settings' : filesHost ? 'files'
+    : activeView === 'agents' || activeView === 'hosts' || activeView === 'files' ? activeView : 'terminal';
+
   return (
-    <div className="h-dvh w-full bg-black text-zinc-100 flex flex-col overflow-hidden">
+    <div ref={workspaceRef} className="workspace relative flex w-full flex-col overflow-hidden bg-black text-zinc-100">
       <OfflineIndicator />
 
-      {/* Slim 44px Top Session & Toolbar Strip */}
-      <header className="h-11 w-full bg-[#09090b] border-b border-zinc-800/90 flex items-center justify-between gap-1 px-1.5 shrink-0 select-none">
-        {/* Left + Center: Hosts trigger & Session Tabs */}
-        <div className="flex items-center gap-1 min-w-0 flex-1 overflow-x-auto no-scrollbar">
-          <button
-            type="button"
-            onClick={() => setActiveView('hosts')}
-            className={`h-8 px-2.5 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition ${
-              activeView === 'hosts'
-                ? 'bg-zinc-800 text-zinc-50'
-                : 'text-zinc-400 hover:text-zinc-100 hover:bg-zinc-900'
-            }`}
-            title="xlab-bash Hosts"
-          >
-            <Server className="w-3.5 h-3.5 text-accent shrink-0" />
-            <span className="font-mono-term font-semibold tracking-tight">xlab-bash</span>
-          </button>
+      <div className="hidden shrink-0 md:flex md:items-center md:justify-between md:gap-3 md:border-b md:border-zinc-800 md:px-5 md:py-2">
+        <div className="flex items-center gap-2 border-b border-zinc-800 px-4 py-2 font-display text-lg font-semibold md:border-0 md:p-0">
+          <span className="btn-accent-soft grid size-9 place-items-center rounded-xl border"><Terminal size={18} /></span>
+          XLab Bash
+        </div>
+        <WorkspaceNav current={currentDestination} select={selectDestination} />
+        <button type="button" className="btn-accent inline-flex min-h-10 shrink-0 items-center gap-2 rounded-xl px-3 text-sm font-semibold"
+          onClick={() => { setActiveView('hosts'); setQuickConnectOpen(true); }}><Zap size={16} />Quick Connect</button>
+      </div>
 
-          <button type="button" onClick={() => setActiveView('agents')}
-            aria-pressed={activeView === 'agents'}
-            className="min-h-11 shrink-0 rounded-lg px-3 text-sm hover:bg-zinc-900 aria-pressed:bg-zinc-800">Agents</button>
-
+      {isTerminalActive && <header className="w-full shrink-0 border-b border-zinc-800 bg-black">
+        <div className="flex min-h-11 items-center gap-1 overflow-x-auto px-2 no-scrollbar" aria-label="Terminal sessions">
           {sessions.map((sess) => {
             const isTabActive = activeView === sess.id;
             const statusColor =
@@ -545,24 +569,21 @@ export default function App() {
             return (
               <div
                 key={sess.id}
-                role="tab"
-                aria-selected={isTabActive}
-                onClick={() => setActiveView(sess.id)}
-                className={`group h-8 max-w-[155px] pl-2.5 pr-1 rounded-lg border text-xs inline-flex items-center gap-1.5 cursor-pointer shrink-0 transition ${
+                className={`flex min-h-10 max-w-48 shrink-0 items-center rounded-xl border text-xs transition ${
                   isTabActive
                     ? 'bg-black border-zinc-700 text-zinc-100'
                     : 'bg-zinc-950/60 border-transparent text-zinc-400 hover:text-zinc-200 hover:bg-zinc-900'
                 }`}
               >
-                <span
-                  className={`w-1.5 h-1.5 rounded-full shrink-0 ${statusColor}`}
-                  title={sess.status}
-                />
-                <span className="font-mono-term truncate">{sess.title}</span>
+                <button type="button" aria-pressed={isTabActive} onClick={() => setActiveView(sess.id)}
+                  className="flex min-h-10 min-w-0 items-center gap-2 pl-3">
+                  <span className={`size-1.5 shrink-0 rounded-full ${statusColor}`} aria-label={sess.status} />
+                  <span className="truncate font-mono-term">{sess.title}</span>
+                </button>
                 <button
                   type="button"
                   onClick={(e) => closeSession(sess.id, e)}
-                  className="w-6 h-6 rounded flex items-center justify-center text-zinc-500 hover:text-zinc-100 hover:bg-zinc-800 shrink-0"
+                  className="w-10 h-10 rounded flex items-center justify-center text-zinc-500 hover:text-zinc-100 hover:bg-zinc-800 shrink-0"
                   aria-label={`Close ${sess.title}`}
                 >
                   <X className="w-3 h-3" />
@@ -585,7 +606,7 @@ export default function App() {
         </div>
 
         {/* Right: Compact Terminal & App Controls */}
-        <div className="flex items-center gap-0.5 shrink-0">
+        <div className="flex min-h-11 flex-wrap items-center justify-end gap-1 border-t border-zinc-800 px-2">
           {(activeSession?.container?.tmuxSession || activeSession?.tmuxSession) && (
             <button type="button" onClick={() => closeSession(activeSession.id)}
               title="Disconnect from tmux" className="h-9 px-2 rounded-lg text-xs text-zinc-300 hover:bg-zinc-900">
@@ -666,23 +687,11 @@ export default function App() {
             </>
           )}
 
-          <button
-            type="button"
-            onClick={() => {
-              setSettingsTab('display');
-              setSettingsOpen(true);
-            }}
-            className="w-9 h-9 rounded-lg flex items-center justify-center text-zinc-400 hover:text-zinc-100 hover:bg-zinc-900 transition"
-            aria-label="Settings"
-            title="Settings"
-          >
-            <Settings className="w-4 h-4" />
-          </button>
         </div>
-      </header>
+      </header>}
 
       {/* Main Workspace Area */}
-      <div className="flex-1 min-h-0 flex flex-col relative bg-black">
+      <main className="relative flex min-h-0 flex-1 flex-col bg-black">
         {/* Saved Hosts View */}
         {activeView === 'hosts' && (
           <HostsView
@@ -692,7 +701,9 @@ export default function App() {
             onConnectSaved={openSavedHost}
             onConnectTmux={openTmuxSession}
             onConnectContainer={openContainer}
-            onConnectQuick={openQuickConnect}
+            onConnectQuick={target => { setQuickConnectOpen(false); openQuickConnect(target); }}
+            quickConnectOpen={quickConnectOpen}
+            setQuickConnectOpen={setQuickConnectOpen}
             onOpenFiles={setFilesHost}
             onToast={showToast}
           />
@@ -704,6 +715,33 @@ export default function App() {
           if (target.containerId) openContainer(host, { id: target.containerId, username: target.username, tmuxSession: name });
           else openTmuxSession(host, name);
         }} />}
+
+        {activeView === 'terminal' && <section className="m-auto space-y-3 p-5 text-center">
+          <Terminal className="mx-auto text-accent" size={28} aria-hidden="true" />
+          <h1 className="text-2xl font-semibold">Terminal</h1>
+          <button className="btn-accent min-h-11 rounded-xl px-5 font-semibold"
+            onClick={() => setActiveView('hosts')}>Open a connection</button>
+        </section>}
+
+        {activeView === 'files' && <section className="min-h-0 flex-1 overflow-auto p-4 sm:p-8">
+          <div className="mx-auto max-w-5xl space-y-4">
+            <h1 className="text-3xl font-semibold">Files</h1>
+            {!hosts.length && <button className="btn-accent min-h-11 rounded-xl px-4"
+              onClick={() => setActiveView('hosts')}>Set up an SSH host</button>}
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+              {hosts.map(host => <button key={host.id} onClick={() => setFilesHost(host)}
+                className="flex min-w-0 items-center gap-3 rounded-2xl border border-zinc-800 bg-zinc-950 p-4 text-left hover:border-accent">
+                <span className="btn-accent-soft grid size-10 shrink-0 place-items-center rounded-xl border">
+                  <FolderOpen size={18} aria-hidden="true" />
+                </span>
+                <span className="min-w-0">
+                  <strong className="block truncate">{host.name}</strong>
+                  <span className="block truncate font-mono-term text-xs text-zinc-400">{host.username}@{host.host}</span>
+                </span>
+              </button>)}
+            </div>
+          </div>
+        </section>}
 
         {/* Persistent Open Terminal Sessions */}
         {sessions.map((session) => (
@@ -756,6 +794,10 @@ export default function App() {
             onSendSequence={sendToActiveTerminal}
           />
         )}
+      </main>
+
+      <div className="shrink-0 md:hidden">
+        <WorkspaceNav current={currentDestination} select={selectDestination} />
       </div>
 
       {/* Host Key Fingerprint Verification Modal */}

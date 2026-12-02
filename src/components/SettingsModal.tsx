@@ -142,8 +142,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/85 sm:p-4 backdrop-blur-sm">
-      <div className="w-full max-w-3xl h-[92dvh] sm:h-[85dvh] flex flex-col rounded-t-3xl sm:rounded-2xl border border-zinc-800 bg-zinc-950 overflow-hidden">
+    <div className="absolute inset-0 z-50 flex items-end sm:items-center justify-center bg-black/85 sm:p-4 backdrop-blur-sm">
+      <div role="dialog" aria-modal="true" aria-label="Settings" className="pb-safe w-full max-w-3xl h-[92%] sm:h-[85%] flex flex-col rounded-t-3xl sm:rounded-2xl border border-zinc-800 bg-black overflow-hidden">
         {/* Header */}
         <div className="flex items-center justify-between gap-4 px-5 py-4 border-b border-zinc-800/90 shrink-0">
           <div>
@@ -232,21 +232,22 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 </div>
               </div>
 
-              {/* App Button Theme (Spotify Green, Apple Music Red, Tidal Blue, Cobalt Blue) */}
+              {/* App accent theme */}
               <div className="pb-5 border-b border-zinc-800/80 space-y-3">
                 <div>
-                  <div className="text-sm font-medium text-zinc-100">App Button Theme</div>
+                  <div className="text-sm font-medium text-zinc-100">Accent theme</div>
                   <div className="text-xs text-zinc-500 mt-0.5">
                     Changes primary buttons, active toggles, sliders, and keyboard accents across the whole app
                   </div>
                 </div>
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
                   {APP_ACCENT_THEMES.map((theme) => {
-                    const selected = (settings.accentTheme || 'spotify-green') === theme.id;
+                    const selected = (settings.accentTheme || 'violet') === theme.id;
                     return (
                       <button
                         key={theme.id}
                         type="button"
+                        aria-pressed={selected}
                         onClick={() => onUpdateSettings({ accentTheme: theme.id })}
                         className={`text-left rounded-xl border p-3 transition ${
                           selected
@@ -589,7 +590,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       </button>
                       <button
                         type="button"
-                        onClick={() => handleDeleteSnippet(s.id)}
+                        onClick={() => { if (window.confirm(`Delete snippet "${s.label}"?`)) void handleDeleteSnippet(s.id); }}
                         className="w-8 h-8 rounded-lg flex items-center justify-center text-zinc-400 hover:text-red-400 hover:bg-zinc-900"
                         aria-label={`Delete ${s.label}`}
                       >
@@ -681,7 +682,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     <span>{item.label}</span>
                     <button
                       type="button"
-                      onClick={() => handleRemoveQuickItem(item.id)}
+                      onClick={() => { if (window.confirm(`Remove quick command "${item.label}"?`)) void handleRemoveQuickItem(item.id); }}
                       className="text-zinc-500 hover:text-red-400"
                       aria-label={`Remove ${item.label}`}
                     >
