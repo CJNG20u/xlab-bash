@@ -2,7 +2,8 @@ import { RepositoryPanel } from './components/RepositoryPanel.tsx';
 import { WorkspaceNav, type WorkspaceDestination } from './components/WorkspaceNav.tsx';
 import { useWorkspaceViewport } from './hooks/useWorkspaceViewport.ts';
 import { VoicePrompt } from './components/VoicePrompt.tsx';
-import { AgentsView } from './components/AgentsView.tsx';
+import { AgentsView, type AgentTarget } from './components/AgentsView.tsx';
+import { usePWAUpdate } from './hooks/usePWAUpdate.ts';
 import {
   FolderOpen,
   Keyboard,
@@ -48,6 +49,16 @@ import type {
 // Open tabs are remembered (without any credentials) so a page reload or an
 // app restart re-attaches to shells that are still running on the server.
 const TABS_STORAGE_KEY = 'xlab-bash:tabs';
+const LAST_TMUX_KEY = 'xlab-bash:last-tmux';
+type LastTmux = AgentTarget & { session: string };
+
+function loadLastTmux(): LastTmux | undefined {
+  try {
+    const value = JSON.parse(localStorage.getItem(LAST_TMUX_KEY) ?? 'null');
+    if (typeof value?.hostId === 'string' && typeof value.username === 'string' &&
+        typeof value.session === 'string' && (value.containerId === undefined || typeof value.containerId === 'string')) return value;
+  } catch { /* Storage is optional. */ }
+}
 
 interface StoredTab {
   id: string;
@@ -122,11 +133,14 @@ export default function App() {
   const workspaceRef = useWorkspaceViewport(authStatus.authenticated);
   const lastTerminal = useRef<string | null>(null);
   const [hosts, setHosts] = useState<HostSummary[]>([]);
+  const [hostsLoaded, setHostsLoaded] = useState(false);
   const [snippets, setSnippets] = useState<SnippetItem[]>([]);
   const [layouts, setLayouts] = useState<KeyboardLayoutRecord[]>([]);
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
 
   const [sessions, setSessions] = useState<TerminalSession[]>([]);
+  const [lastTmux, setLastTmux] = useState(loadLastTmux);
+  const update = usePWAUpdate();
   const [tabsRestored, setTabsRestored] = useState(false);
   // Message for the sign-in screen when the login ran out while the app was open
   const [signedOutNotice, setSignedOutNotice] = useState<string | null>(null);
@@ -160,6 +174,7 @@ export default function App() {
         api.getSettings(),
       ]);
       setHosts(hRes.hosts);
+      setHostsLoaded(true);
       setSnippets(sRes.snippets);
       setLayouts(lRes.layouts);
       setSettings(setRes.settings);
@@ -328,6 +343,8 @@ export default function App() {
   };
 
   const openTmuxSession = (host: HostSummary, name: string) => {
+    const existing = sessions.find(item => item.hostId === host.id && item.tmuxSession === name);
+    if (existing) { focusTerminalTab(existing); return; }
     const id = `sess-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
     const newSession: TerminalSession = {
       id, title: `${host.name} · ${name}`,
@@ -340,6 +357,10 @@ export default function App() {
   };
 
   const openContainer = (host: HostSummary, container: ContainerTerminalTarget) => {
+    const existing = container.tmuxSession && sessions.find(item => item.hostId === host.id &&
+      item.container?.id === container.id && item.container.tmuxSession === container.tmuxSession &&
+      (item.container.username ?? 'root') === (container.username ?? 'root'));
+    if (existing) { focusTerminalTab(existing); return; }
     const id = `sess-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
     const title = `LXC ${container.id}${container.tmuxSession ? ` · ${container.tmuxSession}` : ''}`;
     setSessions(prev => [...prev, {
@@ -349,6 +370,11 @@ export default function App() {
     }]);
     setActiveView(id);
   };
+
+  function focusTerminalTab(tab: TerminalSession) {
+    setActiveView(tab.id);
+    if (tab.status === 'disconnected' || tab.status === 'error') paneRefs.current[tab.id]?.reconnect();
+  }
 
   const openQuickConnect = (target: QuickConnectTarget) => {
     const id = `sess-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
@@ -377,7 +403,7 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    if (!authStatus.authenticated || !pushLink || !hosts.length) return;
+    if (!authStatus.authenticated || !pushLink || !hostsLoaded) return;
     const params = new URLSearchParams(pushLink);
     const host = hosts.find(item => item.id === params.get('host'));
     const name = params.get('session');
@@ -387,11 +413,37 @@ export default function App() {
     if (!name || !/^[A-Za-z0-9_-]{1,64}$/.test(name)) return;
     if (window.location.search === pushLink) window.history.replaceState(null, '', window.location.pathname);
     if (!host) { setActiveView('agents'); showToast('The notification’s saved host is unavailable.'); return; }
-    if (containerId) {
-      if (!/^[1-9][0-9]{2,8}$/.test(containerId) || !username || !/^[A-Za-z_][A-Za-z0-9_.-]{0,31}$/.test(username)) return;
-      openContainer(host, { id: containerId, username, tmuxSession: name });
-    } else openTmuxSession(host, name);
-  }, [authStatus.authenticated, pushLink, hosts]);
+    if (containerId && !username) return;
+    if (params.has('approvalUnavailable')) showToast('The approval is unavailable. Check the prompt in the session.');
+    void attachVerified({ hostId: host.id, containerId: containerId ?? undefined, username: username ?? host.username }, name);
+  }, [authStatus.authenticated, pushLink, hosts, hostsLoaded]);
+
+  function attachAgent(target: AgentTarget, name: string) {
+    const host = hosts.find(item => item.id === target.hostId);
+    if (!host) return;
+    if (target.containerId) openContainer(host, { id: target.containerId, username: target.username, tmuxSession: name });
+    else openTmuxSession(host, name);
+  }
+
+  async function attachVerified(target: AgentTarget, name: string) {
+    const host = hosts.find(item => item.id === target.hostId);
+    if (!host || !/^[A-Za-z0-9_-]{1,64}$/.test(name) ||
+        (target.containerId && (!/^[1-9][0-9]{2,8}$/.test(target.containerId) || !/^[A-Za-z_][A-Za-z0-9_.-]{0,31}$/.test(target.username))) ||
+        (!target.containerId && target.username !== host.username)) {
+      showToast('The saved session target is unavailable.');
+      return;
+    }
+    try {
+      const result = target.containerId
+        ? await api.listContainerSessions(host.id, target.containerId, target.username)
+        : await api.listTmuxSessions(host.id);
+      if (!result.sessions.some(session => session.name === name)) {
+        showToast('This tmux session no longer exists.');
+        return;
+      }
+      attachAgent(target, name);
+    } catch { showToast('Could not verify the tmux session.'); }
+  }
 
   const closeSession = (sessionId: string, e?: React.MouseEvent) => {
     e?.stopPropagation();
@@ -464,7 +516,16 @@ export default function App() {
   );
   useEffect(() => {
     if (activeSession) lastTerminal.current = activeSession.id;
-  }, [activeSession]);
+    const name = activeSession?.container?.tmuxSession ?? activeSession?.tmuxSession;
+    const host = hosts.find(item => item.id === activeSession?.hostId);
+    if (!name || !host || activeSession?.status !== 'connected') return;
+    const entry = {
+      hostId: host.id, containerId: activeSession.container?.id, session: name,
+      username: activeSession.container ? activeSession.container.username ?? 'root' : host.username,
+    };
+    setLastTmux(entry);
+    try { localStorage.setItem(LAST_TMUX_KEY, JSON.stringify(entry)); } catch { /* Storage is optional. */ }
+  }, [activeSession, hosts]);
 
 
   const activeLayout = useMemo(() => {
@@ -510,10 +571,19 @@ export default function App() {
     );
   }
 
+  const updateNotice = update.available && (
+    <div role="status" className="flex shrink-0 flex-wrap items-center justify-center gap-x-3 border-b border-zinc-800 bg-black px-3 text-sm text-zinc-300">
+      <span>Update available</span>
+      {sessions.length > 0 ? <span className="py-2 text-xs">Close or detach terminal tabs to update.</span>
+        : <button type="button" className="min-h-11 px-2 font-semibold text-accent" onClick={update.apply}>Update now</button>}
+    </div>
+  );
+
   if (!authStatus.authenticated) {
     return (
       <>
         <OfflineIndicator />
+        {updateNotice}
         <AuthScreen
           authStatus={authStatus}
           notice={signedOutNotice || authStatus.signedOutReason}
@@ -551,6 +621,7 @@ export default function App() {
   return (
     <div ref={workspaceRef} className="workspace relative flex w-full flex-col overflow-hidden bg-black text-zinc-100">
       <OfflineIndicator />
+      {updateNotice}
 
       {!hideNavigation && <div className="hidden shrink-0 md:flex md:items-center md:justify-between md:gap-3 md:border-b md:border-zinc-800 md:px-5 md:py-2">
         <div className="flex items-center gap-2 border-b border-zinc-800 px-4 py-2 font-display text-lg font-semibold md:border-0 md:p-0">
@@ -725,12 +796,9 @@ export default function App() {
         )}
 
         {activeView === 'agents' && <AgentsView hosts={hosts} quickConnect={openQuickConnectForm}
-          openHosts={() => selectDestination('hosts')} openFiles={() => selectDestination('files')} attach={(target, name) => {
-          const host = hosts.find(item => item.id === target.hostId);
-          if (!host) return;
-          if (target.containerId) openContainer(host, { id: target.containerId, username: target.username, tmuxSession: name });
-          else openTmuxSession(host, name);
-        }} />}
+          openHosts={() => selectDestination('hosts')} openFiles={() => selectDestination('files')}
+          attach={attachAgent} attachVerified={attachVerified}
+          resume={lastTmux ? () => attachVerified(lastTmux, lastTmux.session) : undefined} />}
 
         {activeView === 'terminal' && <section className="m-auto space-y-3 p-5 text-center">
           <Terminal className="mx-auto text-accent" size={28} aria-hidden="true" />

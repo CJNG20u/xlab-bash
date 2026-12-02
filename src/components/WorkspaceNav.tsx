@@ -1,9 +1,9 @@
-import { Bot, FolderOpen, Server, Settings, Terminal } from 'lucide-react';
+import { FolderOpen, House, Server, Settings, Terminal } from 'lucide-react';
 
 export type WorkspaceDestination = 'agents' | 'hosts' | 'terminal' | 'files' | 'settings';
 
 const destinations = [
-  { id: 'agents', label: 'Agents', Icon: Bot },
+  { id: 'agents', label: 'Home', Icon: House },
   { id: 'hosts', label: 'Hosts', Icon: Server },
   { id: 'terminal', label: 'Terminal', Icon: Terminal },
   { id: 'files', label: 'Files', Icon: FolderOpen },

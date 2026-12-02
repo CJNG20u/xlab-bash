@@ -1,4 +1,4 @@
-import { hookEnvironment } from './push.ts';
+import { hookEnvironment, hookHostIdentity } from './push.ts';
 import { Router } from 'express';
 import { getHostWithSecrets } from './db.ts';
 import { containerScriptCommand, validateContainerId, validateContainerUser } from './proxmox.ts';
@@ -38,8 +38,11 @@ export function agentsRouter() {
     try {
       const body = req.body ?? {};
       const target = resolveTarget(body);
-      const command = launchCommand(body.session, body.path, body.tool, (session, tool) =>
-        hookEnvironment({ hostId: target.host.id, containerId: target.containerId, username: target.username, session, tool }));
+      if (body.openCodeBridge !== undefined && typeof body.openCodeBridge !== 'boolean') throw new Error('Invalid OpenCode bridge option.');
+      const command = launchCommand(body.session, body.path, body.tool, (session, tool, path) =>
+        tool === 'opencode' && !body.openCodeBridge ? {} :
+          hookEnvironment({ hostId: target.host.id, containerId: target.containerId, username: target.username,
+            session, tool, repository: path, hostIdentity: hookHostIdentity(target.host) }), body.openCodeBridge === true);
       const result = await runOnTarget(target, command);
       if (result.code !== 0) {
         if (result.code === 66) throw new Error('The remote directory does not exist or is inaccessible.');

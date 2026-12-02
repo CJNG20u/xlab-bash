@@ -11,7 +11,8 @@ export default defineConfig(() => {
       react(),
       tailwindcss(),
       VitePWA({
-        registerType: 'autoUpdate',
+        registerType: 'prompt',
+        injectRegister: false,
         includeAssets: ['icon.svg', 'apple-touch-icon.png'],
         manifest: {
           id: '/',
@@ -46,6 +47,9 @@ export default defineConfig(() => {
           ],
         },
         workbox: {
+          cleanupOutdatedCaches: true,
+          clientsClaim: true,
+          skipWaiting: true,
           importScripts: ['/push-worker.js'],
           globIgnores: ['**/push-worker.js'],
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
@@ -81,10 +85,7 @@ export default defineConfig(() => {
             },
           ],
         },
-        devOptions: {
-          enabled: true,
-          type: 'module',
-        },
+        devOptions: { enabled: true },
       }),
       // Copies src/assets into dist/ so root-relative URLs still resolve in production builds.
       {

@@ -213,3 +213,19 @@ export interface RemoteListing {
   parent: string | null;
   entries: RemoteEntry[];
 }
+
+export type ApprovalDecision = 'approve' | 'reject';
+
+export interface PendingApproval {
+  id: string;
+  hostId: string;
+  hostName: string;
+  containerId?: string;
+  username: string;
+  session: string;
+  agent: string;
+  repository?: string;
+  action: string;
+  interactive: boolean;
+  expiresAt: number;
+}

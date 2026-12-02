@@ -247,6 +247,11 @@ test('authenticated SSH attaches to a container PTY, launches agents and scopes 
         test "$PWD" = ${JSON.stringify(dir)} && test "$5" = env &&
           test "$7" = ${JSON.stringify(join(dir, 'opencode'))} && test "$#" = 7
         ;;
+      opencode-bridge)
+        test "$8" = XLAB_OPENCODE_STANDALONE=1 && test "${'$'}{10}" = ${JSON.stringify(join(dir, 'opencode'))} &&
+          test "${'$'}{11}" = --standalone || exit 3
+        printf '%s\n' "$7" > ${JSON.stringify(join(dir, 'opencode-hook-environment'))}
+        ;;
       *) exit 3 ;;
     esac
     ;;
@@ -390,6 +395,8 @@ esac`);
     assert.ok(tools.includes('opencode'));
     const openCode = await post('/api/agents/launch', { ...agentTarget, session: 'opencode-work', path: dir, tool: 'opencode' });
     assert.equal(openCode.status, 201, await openCode.text());
+    const openCodeBridge = await post('/api/agents/launch', { ...agentTarget, session: 'opencode-bridge', path: dir, tool: 'opencode', openCodeBridge: true });
+    assert.equal(openCodeBridge.status, 201, await openCodeBridge.text());
     const invalidLaunch = await post('/api/agents/launch', { ...agentTarget, session: 'bad;echo', path: dir, tool: 'codex' });
     assert.equal(invalidLaunch.status, 400);
     const launched = await post('/api/agents/launch', { ...agentTarget, session: 'agent-work', path: dir, tool: 'codex' });
@@ -402,6 +409,28 @@ esac`);
     assert.equal((await post('/api/agent-hook', { event: 'Stop' })).status, 401);
     assert.equal((await post('/api/agent-hook', { event: 'Stop' }, hookHeaders)).status, 202);
     assert.equal((await post('/api/agent-hook', { event: 'unknown' }, hookHeaders)).status, 204);
+    const openCodeToken = readFileSync(join(dir, 'opencode-hook-environment'), 'utf8').trim().slice('XLAB_EVENT_TOKEN='.length);
+    const openCodeHeaders = { Authorization: `Bearer ${openCodeToken}`, 'Content-Type': 'application/json' };
+    const nonce = '01234567-0123-0123-0123-012345678901';
+    const create = { event: 'permission.asked', bridge: 'request', sentAt: Date.now(), nonce, action: 'edit: ["src/file"]' };
+    const pending = await post('/api/agent-hook', create, openCodeHeaders);
+    assert.equal(pending.status, 202);
+    const { id } = await pending.json();
+    assert.equal((await post('/api/agent-hook', create, openCodeHeaders)).status, 409);
+    assert.equal((await post('/api/agent-hook', { ...create, sentAt: Date.now() - 20_000 }, openCodeHeaders)).status, 400);
+    assert.equal((await fetch(base + '/api/approvals')).status, 401);
+    const list = await fetch(base + '/api/approvals', { headers });
+    const { approvals } = await list.json() as { approvals: { id: string; session: string }[] };
+    assert.equal(approvals.find(item => item.id === id)?.session, 'opencode-bridge');
+    const decisionPath = `/api/approvals/${id}/decision`;
+    assert.equal((await post(decisionPath, { decision: 'approve' }, hookHeaders)).status, 401);
+    assert.equal((await post(decisionPath, { decision: 'approve', session: 'other' })).status, 400);
+    assert.equal((await post(decisionPath, { decision: 'reject' })).status, 202);
+    assert.equal((await post(decisionPath, { decision: 'approve' })).status, 409);
+    const poll = { bridge: 'poll', id, nonce };
+    assert.equal((await post('/api/agent-hook', poll, hookHeaders)).status, 410);
+    assert.deepEqual(await (await post('/api/agent-hook', poll, openCodeHeaders)).json(), { decision: 'reject' });
+    assert.equal((await post('/api/agent-hook', poll, openCodeHeaders)).status, 410);
     const key = await fetch(base + '/api/push/key', { headers });
     assert.equal(key.status, 200);
     assert.match((await key.json()).key, /^[A-Za-z0-9_-]{87}$/);

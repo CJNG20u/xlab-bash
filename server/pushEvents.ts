@@ -8,12 +8,17 @@ export function classifyHook(tool: string, event: string, subtype: unknown): Pus
   }
   if (tool === 'claude') {
     if (event === 'Stop') return 'finished';
-    if (event === 'PermissionRequest' || (event === 'Notification' && subtype === 'permission_prompt')) return 'approval';
+    if (event === 'PermissionRequest' || event === 'Elicitation' || (event === 'Notification' && subtype === 'permission_prompt')) return 'approval';
     if (event === 'StopFailure') return 'error';
   }
   if (tool === 'gemini') {
     if (event === 'AfterAgent') return 'finished';
     if (event === 'Notification' && subtype === 'ToolPermission') return 'approval';
+  }
+  if (tool === 'opencode') {
+    if (event === 'permission.asked' || event === 'form.created') return 'approval';
+    if (event === 'session.execution.succeeded') return 'finished';
+    if (event === 'session.execution.failed') return 'error';
   }
 }
 

@@ -13,14 +13,17 @@ export const probeTools = agentTools.map(tool =>
 ).join('\n');
 
 export function launchCommand(session: unknown, path: unknown, tool: unknown,
-  environment: (session: string, tool: AgentTool) => Record<string, string> = () => ({})): string {
+  environment: (session: string, tool: AgentTool, path: string) => Record<string, string> = () => ({}),
+  openCodeBridge = false): string {
   if (!validTmuxName(session)) throw new Error('Use 1–64 letters, digits, underscores or hyphens for the session name.');
   if (typeof path !== 'string' || !path.startsWith('/') || path.length > 4096 ||
       /[\x00-\x1f\x7f]/.test(path) || path.split('/').includes('..')) {
     throw new Error('Enter an absolute directory without parent traversal.');
   }
   if (!isAgentTool(tool)) throw new Error('Unknown agent.');
-  const variables = Object.entries(environment(session, tool)).map(([key, value]) => quote(`${key}=${value}`));
+  if (openCodeBridge && tool !== 'opencode') throw new Error('The OpenCode bridge requires OpenCode.');
+  const variables = Object.entries(environment(session, tool, path)).map(([key, value]) => quote(`${key}=${value}`));
+  if (openCodeBridge) variables.push('XLAB_OPENCODE_STANDALONE=1');
   const lookup = tool === 'opencode' ? findOpenCode : `command -v ${tool} >/dev/null 2>&1`;
   const resolvePath = tool === 'opencode'
     ? 'case "$opencode_path" in /*) ;; *) opencode_path="$PWD/$opencode_path" ;; esac\n'
@@ -30,7 +33,7 @@ export function launchCommand(session: unknown, path: unknown, tool: unknown,
 { ${lookup}
 } || { echo 'Selected CLI is unavailable in the remote PATH.' >&2; exit 127; }
 ${resolvePath}cd ${quote(path)} 2>/dev/null || exit 66
-exec tmux new-session -d -s ${quote(session)} env ${[...variables, ...command].join(' ')}${tool === 'bash' ? ' -i' : ''}`;
+exec tmux new-session -d -s ${quote(session)} env ${[...variables, ...command].join(' ')}${tool === 'bash' ? ' -i' : openCodeBridge ? ' --standalone' : ''}`;
 }
 
 export function repositoryCommand(session: unknown): string {

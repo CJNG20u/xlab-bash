@@ -14,28 +14,33 @@ codex
 
 Use **Detach** in the terminal header, or tmux’s normal Ctrl+B, D binding, to leave the session running. Concurrent tmux clients share input and may affect terminal sizing. xlab-bash discovers sessions on the default tmux socket whose names contain only letters, digits, underscores, or hyphens. Labels rely on pane process names and may be missing for wrapper processes.
 
-## Push notifications
+## Push notifications and pending approvals
 
-1. Deploy the production app behind HTTPS. Set `XLAB_PUBLIC_URL` to the HTTPS origin, such as `https://terminal.example.com`, and restart xlab-bash. Keep the existing data volume so the encrypted VAPID key and device subscriptions survive upgrades.
-2. Open **Agents → Push notifications**. Choose event types, enable the device, and send a test. On supported iPhones and iPads, install the PWA on the Home Screen and request permission from the installed app. Browser and OS notification settings determine whether delivery works when the PWA is closed. Signing out of the app leaves the device opted in. Use **Disable on this device** to stop delivery.
-3. Copy `scripts/xlab-agent-event.py` to a trusted absolute path readable by the target Linux user. The target needs Python 3 and must be able to make an HTTPS request to the same app origin. The app server needs outbound HTTPS to browser push services. VAPID identifies your instance, with delivery handled by the browser’s push provider.
-4. Add the command hook described below to the agent’s existing configuration, merging entries with your existing hooks. Replace `/home/user/bin/xlab-agent-event.py` with the target path. Launch a new session from **Agents** to inherit the per-session hook URL and credential. The credential lasts 30 days and authorizes only hook events. Older or manually started tmux sessions lack that launcher-provided context.
+Set `XLAB_PUBLIC_URL` to the application's HTTPS origin and restart xlab-bash. In **Settings → Notifications**, choose event types, enable the device, and send a test. On supported iPhones and iPads, install the PWA on the Home Screen before enabling notifications. Android browsers may limit the number of visible buttons. Tapping the notification body opens the same tmux session as **Open Session**. **Home → Pending approvals** provides the same actions in the app and works without a push subscription.
 
-| Agent | Lifecycle events | Configuration and hook command |
+Install the hook helper or plugin manually under the target Linux account. Launch a fresh session from **Home** to receive the launcher credential. The credential expires after 30 days and authorizes only agent events and polling for that launch's own requests. Python hooks require Python 3. Targets must be able to reach the configured HTTPS origin, and the app must reach the browser push provider.
+
+| Agent | Configuration | Remote response |
 | --- | --- | --- |
-| Codex | `Stop` for turn end and `PermissionRequest` for approval | Add both to the `hooks` object in `~/.codex/hooks.json`. Review and trust the hook in Codex where required. Use `python3 /home/user/bin/xlab-agent-event.py`. [Codex hooks](https://learn.chatgpt.com/docs/hooks) |
-| Claude Code | `Stop` for turn end, `PermissionRequest` for approval, and `StopFailure` for API errors | Add the events to the `hooks` object in `~/.claude/settings.json`. Use `python3 /home/user/bin/xlab-agent-event.py`. [Claude Code hooks](https://code.claude.com/docs/en/hooks) |
-| Gemini CLI | `AfterAgent` for turn end and `Notification` of type `ToolPermission` for approval | Add both events to the `hooks` object in `~/.gemini/settings.json`. Use `python3 /home/user/bin/xlab-agent-event.py --gemini`. [Gemini CLI hooks](https://geminicli.com/docs/hooks/reference/) |
+| Codex | Add a synchronous `PermissionRequest` command hook to `~/.codex/hooks.json`. Use `python3 /home/user/bin/xlab-agent-event.py --interactive` and trust it in Codex where required. Keep the existing `Stop` hook for turn end. | Approve or reject supported tool requests through the hook's native decision output. [Codex hooks](https://learn.chatgpt.com/docs/hooks#permissionrequest) |
+| Claude Code | Add a synchronous `PermissionRequest` command hook to `~/.claude/settings.json` with the same `--interactive` command. Keep `Stop` and `StopFailure` for existing alerts. Optionally forward `Elicitation` for manual MCP input. If you forward `PermissionRequest`, omit the `permission_prompt` notification hook to avoid duplicates. | Approve or reject a permission request through native hook output. MCP forms and questions open the terminal. [Claude Code hooks](https://code.claude.com/docs/en/hooks#permissionrequest) |
+| Gemini CLI | Register `Notification` for `ToolPermission` and `AfterAgent` in `~/.gemini/settings.json`. Use `python3 /home/user/bin/xlab-agent-event.py --gemini`. | Open the terminal. The standard notification hook has no permission response channel. Gemini's separate ACP mode is outside this tmux launcher. [Gemini CLI hooks](https://geminicli.com/docs/hooks/reference/#notification) |
+| OpenCode V2 | Copy `scripts/xlab-opencode.js` into a trusted project's `.opencode/plugins/` or the target user's OpenCode configuration `plugins/` directory, normally `~/.config/opencode/plugins/`. In the launcher, select **Use the installed OpenCode V2 approvals plugin (standalone)**. | The plugin listens for native permission, form, and execution events in the private OpenCode server for that tmux launch. Permission replies use the exact native session and request IDs. Forms open the terminal. OpenCode's own rejection can reject other pending permissions in the same native session. [OpenCode server plugins](https://opencode.ai/docs/build/plugins/server/) · [OpenCode permissions](https://opencode.ai/docs/permissions) |
+| Bash | No agent hooks. | Respond in the terminal. |
 
-Add each event using the command-hook shape below. Gemini uses milliseconds for a configured timeout. The helper sets its own short network timeout.
+For Codex or Claude Code, merge this entry into the existing hook configuration. Set the synchronous hook timeout to at least 55 seconds so the agent can receive the result. Gemini uses milliseconds for a configured hook timeout.
 
 ```json
 {
   "hooks": {
-    "Stop": [
+    "PermissionRequest": [
       {
         "hooks": [
-          { "type": "command", "command": "python3 /home/user/bin/xlab-agent-event.py" }
+          {
+            "type": "command",
+            "command": "python3 /home/user/bin/xlab-agent-event.py --interactive",
+            "timeout": 55
+          }
         ]
       }
     ]
@@ -43,9 +48,13 @@ Add each event using the command-hook shape below. Gemini uses milliseconds for 
 }
 ```
 
-Alerts reflect structured hook events. A turn ending is neither a test result nor a guarantee that the requested work succeeded. Claude’s API-failure hook is the supported error signal. Codex and Gemini error alerts and CLI crashes are currently unsupported. xlab-bash does not guess from terminal text, capture transcripts, or send hook input, prompt text, repository paths, or terminal output in notifications. A notification tap opens the session after authentication if it still exists.
+Approval requests expire after 45 seconds and stop accepting decisions if their bridge stops polling. **Open Session** releases a waiting hook so the normal terminal prompt can take over. If a device is signed out, the tap opens the authenticated app flow. One-time approvals leave saved permission and sandbox configuration intact. General input, long or unavailable action details, and unsupported requests require the terminal. Enter, Continue and Stop are not offered as generic notification actions.
 
-OpenCode push alerts in xlab-bash are currently unsupported. OpenCode's event API exposes structured events such as `permission.asked`, `session.execution.succeeded`, and `session.execution.failed`. It also offers an experimental server plugin push hook. OpenCode can share a background service across CLI clients, so a bridge would need to correlate the native session ID with the tmux session before forwarding an alert. An idle event alone does not establish a successful turn. [OpenCode event API](https://opencode.ai/docs/api) · [Server plugin hooks](https://opencode.ai/docs/build/plugins/server/) · [CLI background service](https://opencode.ai/docs/cli/)
+Approval details include the host, container ID where applicable, tmux session, launch directory, and bounded tool details. Interactive hooks may forward command arguments or resources, which can be visible on a lock screen. Use the report-only command without `--interactive` for Codex or Claude Code if you only want the tool name and a terminal link. The app forwards neither a transcript nor terminal output. A queued decision is delivered at most once, and a transport failure leaves handling with the agent. Disabling push leaves in-app approvals available. Signing out leaves the device subscribed to alerts but disables responses until authentication is restored.
+
+## PWA updates
+
+The app checks for service worker updates on startup, when returning to the foreground, and periodically while visible. A new worker activates and cleans obsolete Workbox precaches. Existing pages show **Update available** and stay open. **Update now** reloads after terminal tabs are closed or detached. Browser preferences, authentication storage, and discovery usernames are preserved.
 
 ## Docker upgrades
 

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { generateKeyPairSync } from 'node:crypto';
 import { once } from 'node:events';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -72,6 +72,9 @@ app.stdout.on('data', chunk => { logs += String(chunk); });
 app.stderr.on('data', chunk => { logs += String(chunk); });
 
 let browser;
+const workerPath = new URL('../dist/sw.js', import.meta.url);
+const originalWorker = await readFile(workerPath, 'utf8');
+let changedWorker = false;
 try {
   for (let attempt = 0; !logs.includes('Listening on') && attempt < 100; attempt++) await delay(30);
   assert.match(logs, /Listening on/);
@@ -87,11 +90,14 @@ try {
   await page.getByRole('button', { name: 'Sign In', exact: true }).click();
   const nav = page.getByRole('navigation', { name: 'Workspace' });
   const open = name => nav.getByRole('button', { name, exact: true }).click();
-  await open('Agents');
+  await open('Home');
   await page.getByRole('heading', { name: 'XLab Bash', exact: true }).waitFor();
   await page.getByRole('button', { name: 'New Session' }).click();
   await page.getByText('Claude Code', { exact: true }).click();
   assert(await page.getByRole('radio', { name: 'Claude Code' }).isChecked());
+  await page.getByText('OpenCode', { exact: true }).click();
+  assert(await page.getByRole('radio', { name: 'OpenCode' }).isChecked());
+  await page.getByLabel(/Use the installed OpenCode V2 approvals plugin/).waitFor();
   assert.equal(await page.locator('.workspace').evaluate(el => getComputedStyle(el).backgroundColor), 'rgb(0, 0, 0)');
   await page.waitForFunction(() => document.documentElement.style.getPropertyValue('--accent') === '#7c3aed');
   const quickAccess = page.getByRole('region', { name: 'Quick Access' });
@@ -100,10 +106,10 @@ try {
   await page.getByRole('heading', { name: 'Launch a session', exact: true }).waitFor();
   await quickAccess.getByRole('button', { name: 'Quick Connect' }).click();
   await page.getByRole('heading', { name: 'Quick Connect (Not Saved)', exact: true }).waitFor();
-  await open('Agents');
+  await open('Home');
   await quickAccess.getByRole('button', { name: 'My Hosts' }).click();
   assert.equal(await nav.getByRole('button', { name: 'Hosts' }).getAttribute('aria-current'), 'page');
-  await open('Agents');
+  await open('Home');
   await quickAccess.getByRole('button', { name: 'File Manager' }).click();
   await page.getByRole('heading', { name: 'Files', exact: true }).waitFor();
 
@@ -117,10 +123,11 @@ try {
   assert.equal(saved.status(), 201);
   const { host } = await saved.json();
   let hostPolls = 0;
+  let hasFixtureSession = true;
   await page.route(`**/api/hosts/${host.id}/tmux`, route => {
     hostPolls++;
     return route.fulfill({ json: { sessions: [
-      { name: 'fixture-agent', attached: true, windows: 1, agents: ['Codex'] },
+      ...(hasFixtureSession ? [{ name: 'fixture-agent', attached: true, windows: 1, agents: ['Codex', 'OpenCode'] }] : []),
       { name: 'codex', attached: false, windows: 1 },
     ] } });
   });
@@ -144,6 +151,17 @@ try {
     });
     return route.fulfill({ json: { root: '/fixture/project', branch: 'main', status: '', commits: 'fixture commit' } });
   });
+  let awaiting = true;
+  await page.route('**/api/approvals', route => route.fulfill({ json: { approvals: awaiting ? [{
+    id: 'fixture-approval', hostId: host.id, hostName: 'Fixture host', username: 'fixture',
+    session: 'fixture-agent', repository: '/fixture/project', agent: 'Codex',
+    action: 'Bash: git status', interactive: true, expiresAt: Date.now() + 30_000,
+  }] : [] } }));
+  await page.route('**/api/approvals/fixture-approval/decision', route => {
+    assert.deepEqual(route.request().postDataJSON(), { decision: 'reject' });
+    awaiting = false;
+    return route.fulfill({ status: 202 });
+  });
   await page.clock.install();
   await page.reload();
   const sessions = page.locator('details').filter({ has: page.getByText('Available Sessions', { exact: true }) });
@@ -151,6 +169,10 @@ try {
   await sessionSummary.getByText('2', { exact: true }).waitFor();
   assert.equal(await sessions.getAttribute('open'), null);
   assert.equal(await page.getByRole('searchbox', { name: 'Search sessions' }).isVisible(), false);
+  assert(await sessionSummary.evaluate(el => Boolean(el.compareDocumentPosition(document.getElementById('quick-access')) & Node.DOCUMENT_POSITION_FOLLOWING)));
+  await page.getByText('Bash: git status', { exact: true }).waitFor();
+  await page.getByRole('button', { name: 'Reject', exact: true }).click();
+  await page.getByText('Decision queued for the agent.').waitFor();
   assert.equal(await page.getByText(missingTmux, { exact: true }).isVisible(), false);
   const firstPoll = hostPolls;
   const refreshed = page.waitForResponse(response => new URL(response.url()).pathname.endsWith('/containers/102/tmux'));
@@ -181,6 +203,7 @@ try {
   const shellOnly = discovered.filter({ has: page.getByRole('heading', { name: 'codex', exact: true }) });
   await identified.getByText('Attached', { exact: true }).waitFor();
   await identified.getByText('Codex', { exact: true }).waitFor();
+  await identified.getByText('OpenCode', { exact: true }).waitFor();
   assert.equal(await shellOnly.locator('div span').filter({ hasText: /^Codex$/ }).count(), 0);
   await discovered.filter({ hasText: 'gemini-project' }).getByText(/LXC 101 tools · dev/).waitFor();
   await page.getByRole('combobox', { name: 'Filter tmux attachment' }).selectOption('detached');
@@ -200,6 +223,11 @@ try {
   assert.match(shellInput, /tmux attach-session -t '=fixture-agent'/);
   await page.getByRole('button', { name: 'Detach', exact: true }).click();
   assert.equal(shellStarts, 1);
+  await open('Home');
+  hasFixtureSession = false;
+  await page.getByRole('button', { name: 'Resume Last Session' }).click();
+  await page.getByText('This tmux session no longer exists.').waitFor();
+  hasFixtureSession = true;
 
   await open('Settings');
   const settings = page.getByRole('dialog', { name: 'Settings' });
@@ -251,13 +279,13 @@ try {
 
   for (const width of [320, 390, 430, 1280]) {
     await page.setViewportSize({ width, height: 700 });
-    for (const destination of ['Agents', 'Hosts', 'Files', 'Terminal']) {
+    for (const destination of ['Home', 'Hosts', 'Files', 'Terminal']) {
       await open(destination);
       const size = await page.locator('.workspace').evaluate(element => ({
         width: element.clientWidth, scroll: element.scrollWidth,
       }));
       assert(size.scroll <= size.width, `${destination} overflow at ${width}px`);
-      if (destination === 'Agents') {
+      if (destination === 'Home') {
         await sessionSummary.getByText('3', { exact: true }).waitFor();
         assert.equal(await sessions.getAttribute('open'), null);
         await sessionSummary.click();
@@ -275,9 +303,34 @@ try {
 
   const manifest = await page.request.get(origin + '/manifest.webmanifest');
   assert.equal((await manifest.json()).display, 'standalone');
-  await page.waitForFunction(async () => Boolean((await navigator.serviceWorker.getRegistration())?.active));
+  await page.waitForFunction(() => Boolean(navigator.serviceWorker.controller));
+  const oldCache = await page.evaluate(async () => {
+    localStorage.setItem('xlab-update-test', 'preserved');
+    const key = 'workbox-precache-obsolete-' + location.origin + '/';
+    await caches.open(key);
+    return key;
+  });
+  changedWorker = true;
+  await writeFile(workerPath, originalWorker + '\n/* browser-test-update */\n');
+  await page.evaluate(async () => (await navigator.serviceWorker.getRegistration()).update());
+  await page.getByText('Update available', { exact: true }).waitFor();
+  assert.equal(await page.getByRole('button', { name: 'Update now' }).count(), 0);
+  assert(await terminal.evaluate(element => element.isConnected));
+  assert.equal(shellStarts, 2);
+  await page.waitForFunction(key => caches.has(key).then(exists => !exists), oldCache);
+  await open('Terminal');
+  page.once('dialog', dialog => dialog.accept());
+  await closeTab.click();
+  await Promise.all([
+    page.waitForEvent('load'),
+    page.getByRole('button', { name: 'Update now' }).click(),
+  ]);
+  await open('Home');
+  await page.waitForFunction(() => document.documentElement.style.getPropertyValue('--accent') === '#22d3ee');
+  assert.equal(await page.evaluate(() => localStorage.getItem('xlab-update-test')), 'preserved');
+  assert.equal(await page.evaluate(id => JSON.parse(localStorage.getItem('xlab-agent-users'))[JSON.stringify([id, '101'])], host.id), 'dev');
   if (process.env.XLAB_BROWSER_SCREENSHOT) {
-    await open('Agents');
+    await open('Home');
     await page.getByRole('heading', { name: 'XLab Bash', exact: true }).waitFor();
     await page.getByText('Native Phone Keyboard', { exact: true }).waitFor({ state: 'hidden' });
     await page.screenshot({ path: process.env.XLAB_BROWSER_SCREENSHOT });
@@ -286,6 +339,7 @@ try {
   console.log('Workspace browser regression checks passed.');
 } finally {
   await browser?.close();
+  if (changedWorker) await writeFile(workerPath, originalWorker);
   app.kill();
   await stopped;
   ssh.close();

@@ -36,7 +36,7 @@ import {
 } from './server/db.ts';
 import { createSftpRouter } from './server/sftp.ts';
 import { agentsRouter } from './server/agents.ts';
-import { hookRateLimit, pushRouter, receiveHook } from './server/push.ts';
+import { approvalsRouter, hookRateLimit, pushRouter, receiveHook } from './server/push.ts';
 import { listContainerTmuxSessions, listRemoteContainers, listRemoteTmuxSessions } from './server/tmux.ts';
 import { validateContainerId, validateContainerUser } from './server/proxmox.ts';
 import {
@@ -279,6 +279,7 @@ async function startServer() {
 
   app.post('/api/agent-hook', hookRateLimit, receiveHook);
   app.use('/api/push', requireAuth, pushRouter());
+  app.use('/api/approvals', requireAuth, approvalsRouter());
   app.use('/api/agents', requireAuth, agentsRouter());
 
   // --- SFTP file browser for saved hosts ---
@@ -462,7 +463,11 @@ async function startServer() {
     app.use(vite.middlewares);
   } else {
     const distDir = path.resolve(__dirname, 'dist');
-    app.use(express.static(distDir));
+    app.use(express.static(distDir, {
+      setHeaders(res, filename) {
+        if (['sw.js', 'push-worker.js'].includes(path.basename(filename))) res.setHeader('Cache-Control', 'no-cache');
+      },
+    }));
     app.get('*', (_req: Request, res: Response) => {
       res.sendFile(path.join(distDir, 'index.html'));
     });

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
-import { Asterisk, Bot, ChevronDown, CodeXml, FolderOpen, GitBranch, Plus, RefreshCw, ScanLine, Server, Settings2, Sparkle, Terminal, X, Zap, type LucideIcon } from 'lucide-react';
+import { Asterisk, ChevronDown, CodeXml, FolderOpen, GitBranch, Play, Plus, RefreshCw, ScanLine, Server, Settings2, Sparkle, Terminal, X, Zap, type LucideIcon } from 'lucide-react';
 import { RepositoryPanel } from './RepositoryPanel.tsx';
+import { PendingApprovals } from './PendingApprovals.tsx';
 import { api, request } from '../lib/api.ts';
 import { agentTools, isAgentTool, type AgentTool, type HostSummary, type TmuxSession } from '../types/index.ts';
 
@@ -54,12 +55,14 @@ async function eachBounded<T>(items: T[], fn: (item: T) => Promise<void>, stoppe
   }));
 }
 
-export function AgentsView({ hosts, attach, quickConnect, openHosts, openFiles }: {
+export function AgentsView({ hosts, attach, attachVerified, resume, quickConnect, openHosts, openFiles }: {
   hosts: HostSummary[];
   quickConnect: () => void;
   openHosts: () => void;
   openFiles: () => void;
   attach: (target: AgentTarget, session: string) => void;
+  attachVerified: (target: AgentTarget, session: string) => Promise<void>;
+  resume?: () => Promise<void>;
 }) {
   const [users, setUsers] = useState(() => load<Record<string, string>>('xlab-agent-users', {}));
   const [recent, setRecent] = useState(() => load<Record<string, { paths: string[]; tool: AgentTool }>>('xlab-agent-launch', {}));
@@ -77,6 +80,7 @@ export function AgentsView({ hosts, attach, quickConnect, openHosts, openFiles }
   const [path, setPath] = useState('');
   const [session, setSession] = useState('');
   const [tool, setTool] = useState<AgentTool>('codex');
+  const [openCodeBridge, setOpenCodeBridge] = useState(false);
   const [installed, setInstalled] = useState<AgentTool[]>();
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
@@ -155,7 +159,7 @@ export function AgentsView({ hosts, attach, quickConnect, openHosts, openFiles }
     setMessage('');
     try {
       const result = await request<{ tools?: string[] }>(`/api/agents/${launch ? 'launch' : 'tools'}`, {
-        method: 'POST', body: JSON.stringify({ ...details, path, session, tool }),
+        method: 'POST', body: JSON.stringify({ ...details, path, session, tool, openCodeBridge: tool === 'opencode' && openCodeBridge }),
       });
       if (!launch) {
         const available = result.tools?.filter(isAgentTool) ?? [];
@@ -191,9 +195,6 @@ export function AgentsView({ hosts, attach, quickConnect, openHosts, openFiles }
       <header className="rounded-2xl border border-zinc-800 bg-[#08080a] p-4 sm:p-7">
         <div className="flex flex-wrap items-end justify-between gap-4">
           <div className="min-w-0">
-            <span className="mb-3 flex items-center gap-2 text-sm font-medium text-accent">
-              <Bot size={17} aria-hidden="true" /> Agents
-            </span>
             <h1 className="text-4xl font-semibold tracking-tight sm:text-5xl">XLab Bash</h1>
           </div>
           <button type="button" aria-expanded={launchOpen} aria-controls="agent-launch"
@@ -235,6 +236,10 @@ export function AgentsView({ hosts, attach, quickConnect, openHosts, openFiles }
               </label>;
             })}
           </fieldset>
+          {tool === 'opencode' && <label className="flex items-center gap-2 sm:col-span-2">
+            <input type="checkbox" checked={openCodeBridge} onChange={event => setOpenCodeBridge(event.target.checked)} />
+            Use the installed OpenCode V2 approvals plugin (standalone)
+          </label>}
           <div className="flex flex-wrap items-end gap-2">
             <button type="button" className={button} disabled={!target || !validUser} onClick={() => void execute(false)}>Detect tools</button>
             <button className="btn-accent min-h-11 rounded-xl px-3 font-semibold disabled:opacity-40" disabled={!target || !validUser || (installed !== undefined && !installed.includes(tool))}>Launch and attach</button>
@@ -242,22 +247,6 @@ export function AgentsView({ hosts, attach, quickConnect, openHosts, openFiles }
         </fieldset>
         {message && <p role="status" className="text-sm text-zinc-300">{message}</p>}
       </form>
-      <section aria-labelledby="quick-access">
-        <h2 id="quick-access" className="mb-2.5 text-sm font-semibold text-zinc-300">Quick Access</h2>
-        <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 sm:gap-3">
-          {[
-            { label: 'Quick Connect', Icon: Zap, action: quickConnect },
-            { label: 'My Hosts', Icon: Server, action: openHosts },
-            { label: 'AI Launcher', Icon: Sparkle, action: () => setLaunchOpen(true) },
-            { label: 'File Manager', Icon: FolderOpen, action: openFiles },
-          ].map(({ label, Icon, action }) => <button type="button" key={label} onClick={action}
-            aria-controls={label === 'AI Launcher' ? 'agent-launch' : undefined}
-            aria-expanded={label === 'AI Launcher' ? launchOpen : undefined}
-            className="flex min-h-19 min-w-0 flex-col items-start justify-center gap-2 rounded-xl border border-zinc-800 bg-[#08080a] px-3 py-2 text-left text-sm font-medium hover:border-accent hover:bg-zinc-950 sm:p-4">
-            <Icon size={18} className="text-accent" aria-hidden="true" />{label}
-          </button>)}
-        </div>
-      </section>
       <section aria-label="Session discovery" className="space-y-2">
         <details className="group rounded-2xl border border-zinc-800 bg-[#08080a]">
           <summary className="flex min-h-16 cursor-pointer list-none items-center gap-3 px-3.5 py-2 [&::-webkit-details-marker]:hidden sm:px-5">
@@ -310,6 +299,24 @@ export function AgentsView({ hosts, attach, quickConnect, openHosts, openFiles }
           className="inline-flex min-h-11 items-center gap-2 rounded-lg px-2 text-sm text-zinc-400 hover:bg-zinc-950 hover:text-zinc-100">
           <Settings2 size={16} aria-hidden="true" />Manage Discovery
         </button>
+      </section>
+      <PendingApprovals open={item => void attachVerified(item, item.session)} />
+      <section aria-labelledby="quick-access">
+        <h2 id="quick-access" className="mb-2.5 text-sm font-semibold text-zinc-300">Quick Access</h2>
+        <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 sm:gap-3">
+          {[
+            { label: 'Quick Connect', Icon: Zap, action: quickConnect },
+            { label: 'My Hosts', Icon: Server, action: openHosts },
+            { label: 'AI Launcher', Icon: Sparkle, action: () => setLaunchOpen(true) },
+            { label: 'File Manager', Icon: FolderOpen, action: openFiles },
+            ...(resume ? [{ label: 'Resume Last Session', Icon: Play, action: () => void resume() }] : []),
+          ].map(({ label, Icon, action }) => <button type="button" key={label} onClick={action}
+            aria-controls={label === 'AI Launcher' ? 'agent-launch' : undefined}
+            aria-expanded={label === 'AI Launcher' ? launchOpen : undefined}
+            className="flex min-h-19 min-w-0 flex-col items-start justify-center gap-2 rounded-xl border border-zinc-800 bg-[#08080a] px-3 py-2 text-left text-sm font-medium hover:border-accent hover:bg-zinc-950 sm:p-4">
+            <Icon size={18} className="text-accent" aria-hidden="true" />{label}
+          </button>)}
+        </div>
       </section>
       {repository && <RepositoryPanel target={repository.target} session={repository.session} close={() => setRepository(undefined)} />}
       <dialog ref={discoveryDialog} aria-labelledby="discovery-title"

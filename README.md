@@ -75,7 +75,7 @@ This uses your existing SSH connection settings and needs tmux only inside the L
 
 ### AI command center
 
-Open **Agents** for tmux sessions on saved SSH hosts and running Proxmox containers. Save the Linux account used inside each container, then tap **Attach** to resume a session. The view refreshes 30 seconds after each scan. Search by session, target, or agent and filter by tmux attachment. Pane process names identify Codex, Claude Code, Gemini CLI, and OpenCode when visible to tmux. The attachment label reports tmux clients.
+Open **Home** for tmux sessions on saved SSH hosts and running Proxmox containers. Save the Linux account used inside each container, then tap **Attach** to resume a session. The view refreshes 30 seconds after each scan. Search by session, target, or agent and filter by tmux attachment. Pane process names identify Codex, Claude Code, Gemini CLI, and OpenCode when visible to tmux. The attachment label reports tmux clients.
 
 To start a session, open **New session**, pick a target, enter an absolute repository directory, choose an agent or Bash, and confirm **Launch and attach**. **Detect tools** checks the remote account’s noninteractive PATH. The browser remembers container usernames, recent directories, and the last agent used per target and account.
 
@@ -83,7 +83,7 @@ Use **Git** on an Agents session card or an attached tmux tab to inspect the act
 
 The terminal microphone opens an editable preview. Start recording explicitly, review the text, and select **Insert into terminal**. Submit the prompt using the regular keyboard when ready. Speech recognition depends on browser and OS support and may require HTTPS. Some browsers send audio to an external speech service. The normal keyboard remains available.
 
-Optional Web Push can deliver alerts after the app closes. Set `XLAB_PUBLIC_URL` to the app’s HTTPS origin, then enable each device under **Agents → Push notifications**. Agent events require separate hook setup. See [Agent hook setup and limitations](docs/agent-sessions.md#push-notifications).
+Optional Web Push can deliver alerts after the app closes. Set `XLAB_PUBLIC_URL` to the app’s HTTPS origin, then enable each device under **Settings → Notifications**. Agent events require separate hook setup. See [Agent hook setup and limitations](docs/agent-sessions.md#push-notifications).
 
 ## Install
 
