@@ -35,6 +35,7 @@ import {
   updateSnippet,
 } from './server/db.ts';
 import { createSftpRouter } from './server/sftp.ts';
+import { listRemoteTmuxSessions } from './server/tmux.ts';
 import {
   attachSshWebSocketServer,
   handleSshUpgrade,
@@ -235,6 +236,16 @@ async function startServer() {
       return;
     }
     res.json({ ok: true });
+  });
+
+  // Remote tmux sessions on a saved, previously verified SSH host.
+  app.get('/api/hosts/:id/tmux', requireAuth, async (req: Request, res: Response) => {
+    try {
+      const sessions = await listRemoteTmuxSessions(String(req.params.id));
+      res.json({ sessions });
+    } catch (err) {
+      res.status(502).json({ error: err instanceof Error ? err.message : 'Unable to list sessions.' });
+    }
   });
 
   // --- SFTP file browser for saved hosts ---
