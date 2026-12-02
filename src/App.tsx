@@ -304,6 +304,18 @@ export default function App() {
     setActiveView(id);
   };
 
+  const openTmuxSession = (host: HostSummary, name: string) => {
+    const id = `sess-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    const newSession: TerminalSession = {
+      id, title: `${host.name} · ${name}`,
+      subtitle: `${host.username}@${host.host} · tmux: ${name}`,
+      hostId: host.id, tmuxSession: name,
+      status: 'connecting', reconnectAttempt: 0, hostKeyPrompt: null,
+    };
+    setSessions(prev => [...prev, newSession]);
+    setActiveView(id);
+  };
+
   const openQuickConnect = (target: QuickConnectTarget) => {
     const id = `sess-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
     const newSession: TerminalSession = {
@@ -614,6 +626,7 @@ export default function App() {
             encryptionKeyConfigured={authStatus.encryptionKeyConfigured}
             onHostsChange={setHosts}
             onConnectSaved={openSavedHost}
+            onConnectTmux={openTmuxSession}
             onConnectQuick={openQuickConnect}
             onOpenFiles={setFilesHost}
             onToast={showToast}
