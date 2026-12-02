@@ -36,6 +36,7 @@ interface ClientMessage {
   sessionKey?: string;
   since?: number;
   hostId?: string;
+  tmuxSession?: string;
   host?: string;
   port?: number;
   username?: string;
@@ -359,6 +360,10 @@ export function attachSshWebSocketServer(wss: WebSocketServer): void {
       }
       if (text) sendJson(ws, { type: 'data', data: text, seq: existing.totalChars });
       sendJson(ws, { type: 'status', status: 'connected', resumed: true });
+      const tmuxName = typeof msg.tmuxSession === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(msg.tmuxSession)
+        ? msg.tmuxSession : undefined;
+      if (msg.tmuxSession && !tmuxName) { failAndClose('Invalid tmux session name.'); return; }
+      if (tmuxName && !hostId) { failAndClose('tmux requires a saved host.'); return; }
       const cols = clampDim(msg.cols, 80, 10, 500);
       const rows = clampDim(msg.rows, 24, 5, 200);
       try {
@@ -532,6 +537,10 @@ export function attachSshWebSocketServer(wss: WebSocketServer): void {
             return;
           }
           current.stream = stream;
+          if (tmuxName) {
+            // Restricted name alphabet makes shell injection impossible.
+            stream.write(`tmux attach-session -t '=${tmuxName}'\\n`.replace('\\n', '\n'));
+          }
           if (current.ws) {
             sendJson(current.ws, { type: 'session', sessionKey: current.key, resumed: false });
             sendJson(current.ws, { type: 'status', status: 'connected' });
