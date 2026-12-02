@@ -301,6 +301,7 @@ export const TerminalPane = forwardRef<TerminalPaneHandle, TerminalPaneProps>(
               reconnectAttempt: 0,
             });
             window.setTimeout(fitAndResize, 60);
+            if (session.tmuxSession && !sessionKeyRef.current) { /* handled on initial shell creation */ }
           } else if (msg.status === 'connecting' && typeof msg.message === 'string') {
             termRef.current?.writeln(`\x1b[38;5;248m${msg.message}\x1b[0m`);
           }
