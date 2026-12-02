@@ -199,7 +199,7 @@ export const TerminalPane = forwardRef<TerminalPaneHandle, TerminalPaneProps>(
         const cols = termRef.current?.cols || 80;
         const rows = termRef.current?.rows || 24;
         if (session.hostId) {
-          ws.send(JSON.stringify({ type: 'connect', hostId: session.hostId, tmuxSession: session.tmuxSession, cols, rows }));
+          ws.send(JSON.stringify({ type: 'connect', hostId: session.hostId, tmuxSession: session.tmuxSession, container: session.container, cols, rows }));
           return true;
         }
         if (session.quickTarget) {
@@ -279,7 +279,7 @@ export const TerminalPane = forwardRef<TerminalPaneHandle, TerminalPaneProps>(
           onSessionKey(session.id, undefined);
           if (sendConnect()) {
             termRef.current?.writeln(
-              `\r\n\x1b[33m[xlab-bash] The previous shell has ended. Starting a new one...\x1b[0m`
+              `\r\n\x1b[33m[xlab-bash] ${session.container?.tmuxSession ? 'Reattaching to tmux...' : 'The previous shell has ended. Starting a new one...'}\x1b[0m`
             );
           } else {
             hadTerminalError = true;

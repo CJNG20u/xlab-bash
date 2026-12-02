@@ -1,12 +1,16 @@
 import { Client, type ConnectConfig } from 'ssh2';
 import { getHostWithSecrets } from './db.ts';
 import { formatSha256Fingerprint } from './sshManager.ts';
+import {
+  containerSessionsCommand,
+  listContainersCommand,
+  readContainerList,
+  readTmuxSessions,
+  tmuxListScript,
+  type RemoteResult,
+} from './proxmox.ts';
 
-export interface TmuxSession { name: string; windows: number; attached: boolean; }
-export const validTmuxName = (name: unknown): name is string =>
-  typeof name === 'string' && /^[a-zA-Z0-9_-]{1,64}$/.test(name);
-
-export async function listRemoteTmuxSessions(hostId: string): Promise<TmuxSession[]> {
+async function runSavedHostCommand(hostId: string, command: string): Promise<RemoteResult> {
   const saved = getHostWithSecrets(hostId);
   if (!saved) throw new Error('Saved host not found.');
   const { summary } = saved;
@@ -14,16 +18,17 @@ export async function listRemoteTmuxSessions(hostId: string): Promise<TmuxSessio
   if (summary.authType === 'password' && !saved.password) throw new Error('Saved password unavailable.');
   if (summary.authType === 'key' && !saved.privateKey) throw new Error('Saved SSH key unavailable.');
 
-  return await new Promise<TmuxSession[]>((resolve, reject) => {
+  return await new Promise<RemoteResult>((resolve, reject) => {
     const client = new Client();
     let finished = false;
-    const timeout = setTimeout(() => finish(new Error('Remote tmux query timed out.')), 25000);
-    const finish = (error?: Error, sessions?: TmuxSession[]) => {
+    const timeout = setTimeout(() => finish(new Error('Remote SSH query timed out.')), 25000);
+    const finish = (error: Error | null, result?: RemoteResult) => {
       if (finished) return;
       finished = true;
       clearTimeout(timeout);
       client.end();
-      if (error) reject(error); else resolve(sessions ?? []);
+      if (error) reject(error);
+      else resolve(result!);
     };
     const config: ConnectConfig = {
       host: summary.host, port: summary.port, username: summary.username,
@@ -40,27 +45,43 @@ export async function listRemoteTmuxSessions(hostId: string): Promise<TmuxSessio
         done(prompts.map(() => saved.password || '')));
     }
     client.on('error', err => finish(new Error('SSH connection failed or host key changed: ' + err.message)));
+    client.on('close', () => finish(new Error('SSH connection closed before the query finished.')));
     client.on('ready', () => {
-      // Fixed command; never interpolate browser-controlled text.
-      client.exec("command -v tmux >/dev/null 2>&1 || { echo TMUX_MISSING; exit 127; }; tmux list-sessions -F '#{session_name}\\t#{session_windows}\\t#{session_attached}' 2>/dev/null", (err, stream) => {
+      client.exec(command, (err, stream) => {
         if (err) return finish(err);
-        let output = '';
-        stream.on('data', (chunk: Buffer) => {
-          output += chunk.toString('utf8');
-          if (output.length > 65536) finish(new Error('Too many tmux sessions.'));
-        });
-        stream.on('close', (code: number) => {
-          if (finished) return;
-          if (output.includes('TMUX_MISSING')) return finish(new Error('tmux is not installed on this host.'));
-          if (code !== 0 && !output.trim()) return finish(undefined, []);
-          const sessions = output.split('\n').filter(Boolean).map(line => {
-            const [name, windows, attached] = line.split('\t');
-            return { name, windows: Number(windows) || 0, attached: attached === '1' };
-          }).filter(s => validTmuxName(s.name));
-          finish(undefined, sessions);
-        });
+        const stdout: Buffer[] = [];
+        const stderr: Buffer[] = [];
+        let bytes = 0;
+        const collect = (target: Buffer[]) => (chunk: Buffer) => {
+          bytes += chunk.length;
+          if (bytes > 65536) finish(new Error('Remote query returned too much output.'));
+          else target.push(chunk);
+        };
+        stream.on('data', collect(stdout));
+        stream.stderr.on('data', collect(stderr));
+        stream.on('close', (code: number | undefined) => finish(null, {
+          code,
+          stdout: Buffer.concat(stdout).toString('utf8'),
+          stderr: Buffer.concat(stderr).toString('utf8'),
+        }));
       });
     });
-    client.connect(config);
+    try {
+      client.connect(config);
+    } catch (error) {
+      finish(error instanceof Error ? error : new Error('Unable to connect over SSH.'));
+    }
   });
+}
+
+export async function listRemoteTmuxSessions(hostId: string) {
+  return readTmuxSessions(await runSavedHostCommand(hostId, tmuxListScript));
+}
+
+export async function listRemoteContainers(hostId: string) {
+  return readContainerList(await runSavedHostCommand(hostId, listContainersCommand));
+}
+
+export async function listContainerTmuxSessions(hostId: string, id: unknown, user: unknown) {
+  return readTmuxSessions(await runSavedHostCommand(hostId, containerSessionsCommand(id, user)));
 }

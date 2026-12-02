@@ -142,6 +142,25 @@ export interface TmuxSession {
   name: string;
   windows: number;
   attached: boolean;
+  agents?: string[];
+}
+
+export interface ProxmoxContainer {
+  id: string;
+  hostname: string;
+  status: 'running' | 'stopped';
+}
+
+export interface ContainerListing {
+  proxmox: boolean;
+  containers: ProxmoxContainer[];
+  error?: string;
+}
+
+export interface ContainerTerminalTarget {
+  id: string;
+  username?: string;
+  tmuxSession?: string;
 }
 
 export interface TerminalSession {
@@ -151,6 +170,7 @@ export interface TerminalSession {
   hostId?: string;
   quickTarget?: QuickConnectTarget;
   tmuxSession?: string;
+  container?: ContainerTerminalTarget;
   status: ConnectionState;
   errorMessage?: string;
   reconnectAttempt: number;
@@ -165,6 +185,7 @@ export interface ShellSessionInfo {
   label: string;
   target: string;
   hostId?: string;
+  container?: ContainerTerminalTarget;
   attached: boolean;
   createdAt: number;
   lastActivity: number;

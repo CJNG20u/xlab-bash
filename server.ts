@@ -35,7 +35,8 @@ import {
   updateSnippet,
 } from './server/db.ts';
 import { createSftpRouter } from './server/sftp.ts';
-import { listRemoteTmuxSessions } from './server/tmux.ts';
+import { listContainerTmuxSessions, listRemoteContainers, listRemoteTmuxSessions } from './server/tmux.ts';
+import { validateContainerId, validateContainerUser } from './server/proxmox.ts';
 import {
   attachSshWebSocketServer,
   handleSshUpgrade,
@@ -245,6 +246,31 @@ async function startServer() {
       res.json({ sessions });
     } catch (err) {
       res.status(502).json({ error: err instanceof Error ? err.message : 'Unable to list sessions.' });
+    }
+  });
+
+  app.get('/api/hosts/:id/containers', requireAuth, async (req: Request, res: Response) => {
+    try {
+      res.json(await listRemoteContainers(req.params.id));
+    } catch (err) {
+      res.status(502).json({ error: err instanceof Error ? err.message : 'Unable to list containers.' });
+    }
+  });
+
+  app.get('/api/hosts/:id/containers/:ctid/tmux', requireAuth, async (req: Request, res: Response) => {
+    let ctid: string;
+    let user: string;
+    try {
+      ctid = validateContainerId(req.params.ctid);
+      user = validateContainerUser(req.query.user);
+    } catch (err) {
+      res.status(400).json({ error: (err as Error).message });
+      return;
+    }
+    try {
+      res.json({ sessions: await listContainerTmuxSessions(req.params.id, ctid, user) });
+    } catch (err) {
+      res.status(502).json({ error: err instanceof Error ? err.message : 'Unable to list container sessions.' });
     }
   });
 

@@ -12,9 +12,10 @@ import {
   X,
   Zap,
 } from 'lucide-react';
-import React, { useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { api, ApiError } from '../lib/api.ts';
-import type { AuthType, HostPayload, HostSummary, QuickConnectTarget, TmuxSession } from '../types/index.ts';
+import type { AuthType, ContainerListing, ContainerTerminalTarget, HostPayload, HostSummary, QuickConnectTarget, TmuxSession } from '../types/index.ts';
+import { ContainersDialog } from './ContainersDialog.tsx';
 import { PWAInstallButton } from './PWAInstallButton.tsx';
 
 interface HostsViewProps {
@@ -23,6 +24,7 @@ interface HostsViewProps {
   onHostsChange: (hosts: HostSummary[]) => void;
   onConnectSaved: (host: HostSummary) => void;
   onConnectTmux: (host: HostSummary, name: string) => void;
+  onConnectContainer: (host: HostSummary, target: ContainerTerminalTarget) => void;
   onConnectQuick: (target: QuickConnectTarget) => void;
   onOpenFiles: (host: HostSummary) => void;
   onToast: (message: string) => void;
@@ -59,10 +61,27 @@ export const HostsView: React.FC<HostsViewProps> = ({
   onHostsChange,
   onConnectSaved,
   onConnectTmux,
+  onConnectContainer,
   onOpenFiles,
   onConnectQuick,
   onToast,
 }) => {
+  const [containerHost, setContainerHost] = useState<HostSummary | null>(null);
+  const [containerListings, setContainerListings] = useState<Record<string, ContainerListing>>({});
+  const verifiedHosts = useMemo(() => hosts.filter(host => host.hostFingerprint), [hosts]);
+  useEffect(() => {
+    let active = true;
+    setContainerListings({});
+    for (const host of verifiedHosts) {
+      api.listContainers(host.id)
+        .then(result => {
+          if (active && result.proxmox) setContainerListings(prev => ({ ...prev, [host.id]: result }));
+        })
+        .catch(() => { /* SSH authentication and host key errors are handled by Connect. */ });
+    }
+    return () => { active = false; };
+  }, [verifiedHosts]);
+
   const [tmuxHost, setTmuxHost] = useState<HostSummary | null>(null);
   const [tmuxSessions, setTmuxSessions] = useState<TmuxSession[]>([]);
   const [tmuxBusy, setTmuxBusy] = useState(false);
@@ -445,7 +464,7 @@ export const HostsView: React.FC<HostsViewProps> = ({
                   </div>
                 </div>
 
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   <button
                     type="button"
                     onClick={() => onConnectSaved(h)}
@@ -454,6 +473,12 @@ export const HostsView: React.FC<HostsViewProps> = ({
                     <Play className="w-3.5 h-3.5 fill-current" />
                     <span>Connect</span>
                   </button>
+                  {h.hostFingerprint && containerListings[h.id]?.proxmox && (
+                    <button type="button" onClick={() => setContainerHost(h)}
+                      className="h-11 px-3 rounded-xl border border-zinc-800 text-sm text-zinc-200 hover:bg-zinc-900">
+                      Containers
+                    </button>
+                  )}
                   <button type="button" onClick={() => void openTmux(h)}
                     className="h-11 px-3 rounded-xl border border-zinc-800 text-sm text-zinc-200 hover:bg-zinc-900"
                     title="List running tmux sessions" aria-label={`Running sessions on ${h.name}`}>
@@ -480,6 +505,12 @@ export const HostsView: React.FC<HostsViewProps> = ({
           </div>
         )}
       </div>
+
+      {containerHost && containerListings[containerHost.id] && (
+        <ContainersDialog host={containerHost} initial={containerListings[containerHost.id]}
+          onClose={() => setContainerHost(null)}
+          onConnect={target => onConnectContainer(containerHost, target)} />
+      )}
 
       {tmuxHost && (
         <div role="dialog" aria-modal="true" aria-label="Running tmux sessions"

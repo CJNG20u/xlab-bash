@@ -48,6 +48,25 @@ SSH on a phone usually means a choice between two bad options. Terminal apps lik
 
 ---
 
+## Proxmox LXC sessions
+
+Save the **Proxmox VE node** as an SSH host. Connect once to verify its SSH fingerprint. The **Containers** button appears when XLab Bash detects `pct` on that node. Use an SSH account that can run `pct list`, `pct enter` and `pct exec` directly or with existing noninteractive sudo permissions. Only local LXC containers appear, with their ID, hostname and state. Stopped containers can be viewed in the list.
+
+On your computer, SSH into the node and start tmux inside the container:
+
+```bash
+pct enter 101
+cd /path/to/project
+tmux new -s codex
+codex
+```
+
+On your phone, open **Containers → Sessions** for LXC 101. The **Linux user** field defaults to `root`, the user from `pct enter`. Enter the account that started tmux if you switched users. Tap the session name to view and interact with that same tmux session. Agent names appear when tmux reports a recognizable foreground command. Attachment supports the user's default tmux socket and session names of up to 64 ASCII letters, digits, underscores or hyphens.
+
+Use **Detach** to disconnect the browser's tmux client. Under standard tmux settings the session and agent continue, and you can attach again from either device. For the reverse workflow, tap **Containers → Connect** on your phone and run the same `cd`, `tmux new` and agent commands. Then enter the container on your computer as the same user and run `tmux attach -t codex`.
+
+This uses your existing SSH connection settings and needs tmux only inside the LXC container. It requires no container SSH server, additional ports, privileged Docker access or PVE configuration changes. **Sessions** on the host card continues to show tmux sessions on the SSH host itself.
+
 ## Install
 
 Every xlab app installs and updates the same way: clone the repo into `/opt`, copy the `.env`, and start the prebuilt GHCR image. Your data lives in `./data`.

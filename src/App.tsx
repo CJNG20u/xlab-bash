@@ -26,6 +26,7 @@ import type {
   AppSettings,
   AuthStatus,
   ConnectionState,
+  ContainerTerminalTarget,
   HostKeyPrompt,
   HostSummary,
   KeyboardLayoutRecord,
@@ -45,6 +46,7 @@ interface StoredTab {
   title: string;
   subtitle: string;
   hostId?: string;
+  container?: ContainerTerminalTarget;
   sessionKey: string;
 }
 
@@ -60,6 +62,7 @@ function loadStoredTabs(): TerminalSession[] {
         title: t.title,
         subtitle: t.subtitle,
         hostId: t.hostId,
+        container: t.container,
         sessionKey: t.sessionKey,
         status: 'connecting' as const,
         reconnectAttempt: 0,
@@ -79,6 +82,7 @@ function saveStoredTabs(sessions: TerminalSession[]): void {
         title: s.title,
         subtitle: s.subtitle,
         hostId: s.hostId,
+        container: s.container,
         sessionKey: s.sessionKey!,
       }));
     window.localStorage.setItem(TABS_STORAGE_KEY, JSON.stringify(tabs));
@@ -259,6 +263,7 @@ export default function App() {
         title: info.label,
         subtitle: info.target,
         hostId: info.hostId,
+        container: info.container,
         sessionKey: info.key,
         status: 'connecting',
         reconnectAttempt: 0,
@@ -313,6 +318,17 @@ export default function App() {
       status: 'connecting', reconnectAttempt: 0, hostKeyPrompt: null,
     };
     setSessions(prev => [...prev, newSession]);
+    setActiveView(id);
+  };
+
+  const openContainer = (host: HostSummary, container: ContainerTerminalTarget) => {
+    const id = `sess-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    const title = `LXC ${container.id}${container.tmuxSession ? ` · ${container.tmuxSession}` : ''}`;
+    setSessions(prev => [...prev, {
+      id, title, subtitle: `${host.name} · ${container.username ?? 'root'}`,
+      hostId: host.id, container,
+      status: 'connecting', reconnectAttempt: 0, hostKeyPrompt: null,
+    }]);
     setActiveView(id);
   };
 
@@ -531,6 +547,12 @@ export default function App() {
 
         {/* Right: Compact Terminal & App Controls */}
         <div className="flex items-center gap-0.5 shrink-0">
+          {activeSession?.container?.tmuxSession && (
+            <button type="button" onClick={() => closeSession(activeSession.id)}
+              title="Disconnect from tmux" className="h-9 px-2 rounded-lg text-xs text-zinc-300 hover:bg-zinc-900">
+              Detach
+            </button>
+          )}
           {isTerminalActive && (
             <>
               {/* Font size +/- controls */}
@@ -627,6 +649,7 @@ export default function App() {
             onHostsChange={setHosts}
             onConnectSaved={openSavedHost}
             onConnectTmux={openTmuxSession}
+            onConnectContainer={openContainer}
             onConnectQuick={openQuickConnect}
             onOpenFiles={setFilesHost}
             onToast={showToast}

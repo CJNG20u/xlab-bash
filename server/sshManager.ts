@@ -1,6 +1,8 @@
 import crypto from 'crypto';
 import type { IncomingMessage } from 'http';
 import type { Duplex } from 'stream';
+import type { ContainerTerminalTarget } from '../src/types/index.ts';
+import { containerTerminalCommand, validTmuxName } from './proxmox.ts';
 import { StringDecoder } from 'string_decoder';
 import { Client, type ClientChannel, type ConnectConfig } from 'ssh2';
 import { WebSocket, WebSocketServer } from 'ws';
@@ -37,6 +39,7 @@ interface ClientMessage {
   since?: number;
   hostId?: string;
   tmuxSession?: string;
+  container?: ContainerTerminalTarget;
   host?: string;
   port?: number;
   username?: string;
@@ -56,6 +59,7 @@ export interface ShellSessionInfo {
   label: string;
   target: string;
   hostId?: string;
+  container?: ContainerTerminalTarget;
   attached: boolean;
   createdAt: number;
   lastActivity: number;
@@ -81,7 +85,8 @@ class ShellSession {
     readonly client: Client,
     readonly label: string,
     readonly target: string,
-    readonly hostId?: string
+    readonly hostId?: string,
+    readonly container?: ContainerTerminalTarget
   ) {}
 
   info(): ShellSessionInfo {
@@ -90,6 +95,7 @@ class ShellSession {
       label: this.label,
       target: this.target,
       hostId: this.hostId,
+      container: this.container,
       attached: Boolean(this.ws),
       createdAt: this.createdAt,
       lastActivity: this.lastActivity,
@@ -377,10 +383,14 @@ export function attachSshWebSocketServer(wss: WebSocketServer): void {
         return;
       }
 
+      if (!msg || typeof msg !== 'object') return;
+
       if (msg.type === 'ping') {
         sendJson(ws, { type: 'pong' });
         return;
       }
+
+      if (session && session.ws !== ws) return;
 
       if (msg.type === 'input') {
         if (session?.stream && typeof msg.data === 'string') {
@@ -505,9 +515,24 @@ export function attachSshWebSocketServer(wss: WebSocketServer): void {
         label = typeof msg.label === 'string' && msg.label.trim() ? msg.label.trim().slice(0, 80) : cleanHost;
       }
 
-      const tmuxName = typeof msg.tmuxSession === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(msg.tmuxSession)
-        ? msg.tmuxSession : undefined;
+      const tmuxName = validTmuxName(msg.tmuxSession) ? msg.tmuxSession : undefined;
       if (msg.tmuxSession && !tmuxName) { failAndClose('Invalid tmux session name.'); return; }
+      let command: string | undefined;
+      let container: ContainerTerminalTarget | undefined;
+      if (msg.container !== undefined) {
+        if (!hostId || tmuxName || !msg.container || typeof msg.container !== 'object') {
+          failAndClose('A container terminal requires a saved host and a valid container target.');
+          return;
+        }
+        const { id, username, tmuxSession } = msg.container;
+        try {
+          command = containerTerminalCommand(id, username, tmuxSession);
+          container = { id, username, tmuxSession };
+        } catch (err) {
+          failAndClose((err as Error).message);
+          return;
+        }
+      }
       if (tmuxName && !hostId) { failAndClose('tmux requires a saved host.'); return; }
       const cols = clampDim(msg.cols, 80, 10, 500);
       const rows = clampDim(msg.rows, 24, 5, 200);
@@ -515,9 +540,10 @@ export function attachSshWebSocketServer(wss: WebSocketServer): void {
       const client = new Client();
       const current = new ShellSession(
         client,
-        label,
+        container ? `${label} · LXC ${container.id}${container.tmuxSession ? ` · ${container.tmuxSession}` : ''}` : label,
         `${targetUsername}@${targetHost}:${targetPort}`,
-        hostId
+        hostId,
+        container
       );
       sessions.set(current.key, current);
       current.attach(ws);
@@ -530,7 +556,8 @@ export function attachSshWebSocketServer(wss: WebSocketServer): void {
       });
 
       client.on('ready', () => {
-        client.shell({ term: 'xterm-256color', cols, rows }, (err, stream) => {
+        const pty = { term: 'xterm-256color', cols, rows };
+        const onChannel = (err: Error | undefined, stream: ClientChannel) => {
           if (err) {
             if (current.ws) sendJson(current.ws, { type: 'error', message: `Failed to allocate PTY shell: ${err.message}` });
             endSession(current, 'Shell could not start.');
@@ -556,8 +583,15 @@ export function attachSshWebSocketServer(wss: WebSocketServer): void {
           const stderrDecoder = new StringDecoder('utf8');
           stream.on('data', (chunk: Buffer) => current.output(stdoutDecoder.write(chunk)));
           stream.stderr.on('data', (chunk: Buffer) => current.output(stderrDecoder.write(chunk)));
-          stream.on('close', () => endSession(current, 'Remote shell exited.'));
-        });
+          stream.on('close', (code?: number) => {
+            if (command && code && current.ws) {
+              sendJson(current.ws, { type: 'error', message: 'Container command failed. See terminal output for details.' });
+            }
+            endSession(current, 'Remote shell exited.');
+          });
+        };
+        if (command) client.exec(command, { pty }, onChannel);
+        else client.shell(pty, onChannel);
       });
 
       client.on('error', (err) => {

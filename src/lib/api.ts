@@ -6,6 +6,7 @@ import type {
   HostPayload,
   HostSummary,
   TmuxSession,
+  ContainerListing,
   KeyboardLayoutData,
   KeyboardLayoutRecord,
   SnippetItem,
@@ -145,6 +146,13 @@ export const api = {
 
   listTmuxSessions: (hostId: string) =>
     request<{ sessions: TmuxSession[] }>(`/api/hosts/${encodeURIComponent(hostId)}/tmux`),
+
+  listContainers: (hostId: string) =>
+    request<ContainerListing>(`/api/hosts/${encodeURIComponent(hostId)}/containers`),
+  listContainerSessions: (hostId: string, id: string, user: string) =>
+    request<{ sessions: TmuxSession[] }>(
+      `/api/hosts/${encodeURIComponent(hostId)}/containers/${encodeURIComponent(id)}/tmux?${new URLSearchParams({ user })}`,
+    ),
 
   // SFTP files
   listFiles: (hostId: string, path?: string) =>
