@@ -360,10 +360,6 @@ export function attachSshWebSocketServer(wss: WebSocketServer): void {
       }
       if (text) sendJson(ws, { type: 'data', data: text, seq: existing.totalChars });
       sendJson(ws, { type: 'status', status: 'connected', resumed: true });
-      const tmuxName = typeof msg.tmuxSession === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(msg.tmuxSession)
-        ? msg.tmuxSession : undefined;
-      if (msg.tmuxSession && !tmuxName) { failAndClose('Invalid tmux session name.'); return; }
-      if (tmuxName && !hostId) { failAndClose('tmux requires a saved host.'); return; }
       const cols = clampDim(msg.cols, 80, 10, 500);
       const rows = clampDim(msg.rows, 24, 5, 200);
       try {
@@ -509,6 +505,10 @@ export function attachSshWebSocketServer(wss: WebSocketServer): void {
         label = typeof msg.label === 'string' && msg.label.trim() ? msg.label.trim().slice(0, 80) : cleanHost;
       }
 
+      const tmuxName = typeof msg.tmuxSession === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(msg.tmuxSession)
+        ? msg.tmuxSession : undefined;
+      if (msg.tmuxSession && !tmuxName) { failAndClose('Invalid tmux session name.'); return; }
+      if (tmuxName && !hostId) { failAndClose('tmux requires a saved host.'); return; }
       const cols = clampDim(msg.cols, 80, 10, 500);
       const rows = clampDim(msg.rows, 24, 5, 200);
 
