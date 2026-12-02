@@ -539,7 +539,7 @@ export function attachSshWebSocketServer(wss: WebSocketServer): void {
           current.stream = stream;
           if (tmuxName) {
             // Restricted name alphabet makes shell injection impossible.
-            stream.write(`tmux attach-session -t '=${tmuxName}'\\n`.replace('\\n', '\n'));
+            stream.write(`tmux attach-session -t '=${tmuxName}'\n`);
           }
           if (current.ws) {
             sendJson(current.ws, { type: 'session', sessionKey: current.key, resumed: false });
