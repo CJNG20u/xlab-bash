@@ -1,4 +1,5 @@
 import {
+  Bell,
   CornerDownLeft,
   Keyboard,
   LogOut,
@@ -28,9 +29,10 @@ import type {
 } from '../types/index.ts';
 import { AccountSecurityPanel } from './AccountSecurityPanel.tsx';
 import { KeyboardLayoutEditor } from './KeyboardLayoutEditor.tsx';
+import { PushPreferences } from './PushPreferences.tsx';
 import { PWAInstallButton } from './PWAInstallButton.tsx';
 
-export type SettingsTab = 'display' | 'snippets' | 'quickbar' | 'layout' | 'security';
+export type SettingsTab = 'display' | 'snippets' | 'quickbar' | 'layout' | 'security' | 'notifications';
 
 interface SettingsModalProps {
   initialTab: SettingsTab;
@@ -171,6 +173,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               { id: 'quickbar', label: 'Quick Bar', icon: Zap },
               { id: 'layout', label: 'Keyboard Layout', icon: Keyboard },
               { id: 'security', label: 'Security', icon: ShieldCheck },
+              { id: 'notifications', label: 'Notifications', icon: Bell },
             ] as const
           ).map((item) => {
             const Icon = item.icon;
@@ -453,6 +456,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               </div>
             </div>
           )}
+
+          {tab === 'notifications' && <PushPreferences />}
 
           {tab === 'security' && (
             <AccountSecurityPanel

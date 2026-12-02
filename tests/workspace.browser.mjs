@@ -19,6 +19,7 @@ const hostKey = generateKeyPairSync('rsa', {
   publicKeyEncoding: { type: 'pkcs1', format: 'pem' },
 }).privateKey;
 let shellStarts = 0;
+let shellInput = '';
 
 const ssh = new SshServer({ hostKeys: [hostKey] }, connection => {
   connection.on('error', () => {});
@@ -37,7 +38,10 @@ const ssh = new SshServer({ hostKeys: [hostKey] }, connection => {
       shellStarts += 1;
       const stream = acceptShell();
       stream.write('fixture shell ready\r\n');
-      stream.on('data', buffer => stream.write(buffer));
+      stream.on('data', buffer => {
+        shellInput += buffer.toString();
+        stream.write(buffer);
+      });
     });
     session.on('exec', acceptExec => {
       const stream = acceptExec();
@@ -84,11 +88,24 @@ try {
   const nav = page.getByRole('navigation', { name: 'Workspace' });
   const open = name => nav.getByRole('button', { name, exact: true }).click();
   await open('Agents');
-  await page.getByRole('heading', { name: 'Agents', exact: true }).waitFor();
-  await page.getByRole('button', { name: 'New session' }).click();
+  await page.getByRole('heading', { name: 'XLab Bash', exact: true }).waitFor();
+  await page.getByRole('button', { name: 'New Session' }).click();
   await page.getByText('Claude Code', { exact: true }).click();
   assert(await page.getByRole('radio', { name: 'Claude Code' }).isChecked());
   assert.equal(await page.locator('.workspace').evaluate(el => getComputedStyle(el).backgroundColor), 'rgb(0, 0, 0)');
+  await page.waitForFunction(() => document.documentElement.style.getPropertyValue('--accent') === '#7c3aed');
+  const quickAccess = page.getByRole('region', { name: 'Quick Access' });
+  await page.getByRole('button', { name: 'New Session' }).click();
+  await quickAccess.getByRole('button', { name: 'AI Launcher' }).click();
+  await page.getByRole('heading', { name: 'Launch a session', exact: true }).waitFor();
+  await quickAccess.getByRole('button', { name: 'Quick Connect' }).click();
+  await page.getByRole('heading', { name: 'Quick Connect (Not Saved)', exact: true }).waitFor();
+  await open('Agents');
+  await quickAccess.getByRole('button', { name: 'My Hosts' }).click();
+  assert.equal(await nav.getByRole('button', { name: 'Hosts' }).getAttribute('aria-current'), 'page');
+  await open('Agents');
+  await quickAccess.getByRole('button', { name: 'File Manager' }).click();
+  await page.getByRole('heading', { name: 'Files', exact: true }).waitFor();
 
   const saved = await page.request.post(origin + '/api/hosts', {
     headers: { 'X-Requested-With': 'XMLHttpRequest' },
@@ -99,15 +116,90 @@ try {
   });
   assert.equal(saved.status(), 201);
   const { host } = await saved.json();
-  await page.route(`**/api/hosts/${host.id}/tmux`, route => route.fulfill({
-    json: { sessions: [{ name: 'fixture-agent', attached: true, windows: 1, agents: ['Codex'] }] },
+  let hostPolls = 0;
+  await page.route(`**/api/hosts/${host.id}/tmux`, route => {
+    hostPolls++;
+    return route.fulfill({ json: { sessions: [
+      { name: 'fixture-agent', attached: true, windows: 1, agents: ['Codex'] },
+      { name: 'codex', attached: false, windows: 1 },
+    ] } });
+  });
+  await page.route(`**/api/hosts/${host.id}/containers`, route => route.fulfill({
+    json: { proxmox: true, containers: [{ id: '101', hostname: 'tools', status: 'running' },
+      { id: '102', hostname: 'minimal', status: 'running' }] },
   }));
+  await page.route(`**/api/hosts/${host.id}/containers/101/tmux?*`, route => {
+    const username = new URL(route.request().url()).searchParams.get('user');
+    return route.fulfill({ json: { sessions: username === 'dev' ? [
+      { name: 'gemini-project', attached: false, windows: 1, agents: ['Gemini CLI'] },
+    ] : [] } });
+  });
+  const missingTmux = 'env: tmux: No such file or directory';
+  await page.route(`**/api/hosts/${host.id}/containers/102/tmux?*`, route => route.fulfill({
+    status: 502, json: { error: missingTmux },
+  }));
+  await page.route('**/api/agents/repository', route => {
+    assert.deepEqual(route.request().postDataJSON(), {
+      hostId: host.id, username: 'fixture', session: 'fixture-agent', actions: false,
+    });
+    return route.fulfill({ json: { root: '/fixture/project', branch: 'main', status: '', commits: 'fixture commit' } });
+  });
+  await page.clock.install();
   await page.reload();
-  await page.getByRole('heading', { name: 'fixture-agent', exact: true }).waitFor();
-  await page.getByText('tmux Attached', { exact: true }).waitFor();
-  await page.getByText('Activity: Unknown', { exact: true }).waitFor();
+  const sessions = page.locator('details').filter({ has: page.getByText('Available Sessions', { exact: true }) });
+  const sessionSummary = sessions.locator('summary');
+  await sessionSummary.getByText('2', { exact: true }).waitFor();
+  assert.equal(await sessions.getAttribute('open'), null);
+  assert.equal(await page.getByRole('searchbox', { name: 'Search sessions' }).isVisible(), false);
+  assert.equal(await page.getByText(missingTmux, { exact: true }).isVisible(), false);
+  const firstPoll = hostPolls;
+  const refreshed = page.waitForResponse(response => new URL(response.url()).pathname.endsWith('/containers/102/tmux'));
+  await page.clock.fastForward(31000);
+  await refreshed;
+  assert(hostPolls > firstPoll);
+  assert.equal(await sessions.getAttribute('open'), null);
+
+  await page.getByRole('button', { name: 'Manage Discovery' }).click();
+  const discovery = page.getByRole('dialog', { name: 'Manage Discovery' });
+  const container = discovery.getByRole('article').filter({ hasText: 'LXC 101 tools' });
+  assert.equal(await container.getByLabel('Linux username').inputValue(), 'root');
+  await container.getByLabel('Linux username').fill('dev');
+  await container.getByRole('button', { name: 'Save username' }).click();
+  await sessionSummary.getByText('3', { exact: true }).waitFor();
+  assert.equal(await discovery.getByText('tmux is unavailable for this Linux user.').isVisible(), false);
+  await discovery.getByText('Diagnostics (1)', { exact: true }).click();
+  await discovery.getByText('tmux is unavailable for this Linux user.').waitFor();
+  assert.equal(await discovery.getByText(missingTmux, { exact: true }).isVisible(), false);
+  await discovery.getByText('Technical details', { exact: true }).click();
+  await discovery.getByText(missingTmux, { exact: true }).waitFor();
+  await page.keyboard.press('Escape');
+  assert.equal(await discovery.isVisible(), false);
+
+  await sessionSummary.click();
+  const discovered = sessions.getByRole('article');
+  const identified = discovered.filter({ has: page.getByRole('heading', { name: 'fixture-agent', exact: true }) });
+  const shellOnly = discovered.filter({ has: page.getByRole('heading', { name: 'codex', exact: true }) });
+  await identified.getByText('Attached', { exact: true }).waitFor();
+  await identified.getByText('Codex', { exact: true }).waitFor();
+  assert.equal(await shellOnly.locator('div span').filter({ hasText: /^Codex$/ }).count(), 0);
+  await discovered.filter({ hasText: 'gemini-project' }).getByText(/LXC 101 tools · dev/).waitFor();
   await page.getByRole('combobox', { name: 'Filter tmux attachment' }).selectOption('detached');
+  assert.equal(await identified.count(), 0);
+  const search = page.getByRole('searchbox', { name: 'Search sessions' });
+  await search.fill('no-result');
   await page.getByText('No matching sessions.').waitFor();
+  await search.clear();
+  await page.getByRole('combobox', { name: 'Filter tmux attachment' }).selectOption('all');
+  await identified.getByRole('button', { name: 'Git', exact: true }).click();
+  const repository = page.getByRole('region', { name: 'Session repository' });
+  await repository.getByText('fixture commit').waitFor();
+  await repository.getByRole('button', { name: 'Close', exact: true }).click();
+  await identified.getByRole('button', { name: 'Attach', exact: true }).click();
+  await page.getByRole('button', { name: 'Trust & Connect' }).click();
+  await page.getByRole('button', { name: 'Voice prompt' }).waitFor();
+  assert.match(shellInput, /tmux attach-session -t '=fixture-agent'/);
+  await page.getByRole('button', { name: 'Detach', exact: true }).click();
+  assert.equal(shellStarts, 1);
 
   await open('Settings');
   const settings = page.getByRole('dialog', { name: 'Settings' });
@@ -120,15 +212,24 @@ try {
   await open('Settings');
   await page.waitForFunction(() => document.documentElement.style.getPropertyValue('--accent') === '#22d3ee');
   assert.equal(await cyan.getAttribute('aria-pressed'), 'true');
+  await settings.getByRole('button', { name: 'Notifications', exact: true }).click();
+  await settings.getByText('Push notifications', { exact: true }).click();
+  await settings.getByText('Notify this device for', { exact: true }).waitFor();
   await settings.getByRole('button', { name: /close settings/i }).click();
 
   await open('Hosts');
   await page.getByRole('button', { name: 'Connect', exact: true }).click();
-  await page.getByRole('button', { name: 'Trust & Connect' }).click();
   await page.locator('.xterm').waitFor();
   await page.getByRole('button', { name: 'Voice prompt' }).waitFor();
   const terminal = await page.locator('.xterm').elementHandle();
-  assert.equal(shellStarts, 1);
+  assert.equal(shellStarts, 2);
+  const terminalHeight = (await page.locator('.xterm').boundingBox()).height;
+  await page.getByRole('button', { name: 'Immersive', exact: true }).click();
+  assert.equal(await nav.isVisible(), false);
+  assert(await terminal.evaluate(element => element.isConnected));
+  assert((await page.locator('.xterm').boundingBox()).height >= terminalHeight);
+  await page.getByRole('button', { name: 'Show navigation' }).click();
+  await nav.waitFor();
   await open('Files');
   await page.getByRole('heading', { name: 'Files', exact: true }).waitFor();
   await page.getByRole('button', { name: /Fixture host/ }).click();
@@ -136,7 +237,7 @@ try {
   await page.getByRole('button', { name: 'Close file browser' }).click();
   await open('Terminal');
   assert(await terminal.evaluate(element => element.isConnected));
-  assert.equal(shellStarts, 1);
+  assert.equal(shellStarts, 2);
   await page.getByRole('button', { name: 'Search terminal' }).click();
   await page.getByRole('button', { name: 'Switch keyboard mode' }).click();
   const closeTab = page.getByRole('button', { name: 'Close Fixture host' });
@@ -146,9 +247,9 @@ try {
   });
   await closeTab.click();
   await page.locator('.xterm').waitFor();
-  assert.equal(shellStarts, 1);
+  assert.equal(shellStarts, 2);
 
-  for (const width of [320, 390, 768, 1280]) {
+  for (const width of [320, 390, 430, 1280]) {
     await page.setViewportSize({ width, height: 700 });
     for (const destination of ['Agents', 'Hosts', 'Files', 'Terminal']) {
       await open(destination);
@@ -156,6 +257,17 @@ try {
         width: element.clientWidth, scroll: element.scrollWidth,
       }));
       assert(size.scroll <= size.width, `${destination} overflow at ${width}px`);
+      if (destination === 'Agents') {
+        await sessionSummary.getByText('3', { exact: true }).waitFor();
+        assert.equal(await sessions.getAttribute('open'), null);
+        await sessionSummary.click();
+        await page.getByRole('heading', { name: 'gemini-project' }).waitFor();
+        const dashboard = await page.getByRole('region', { name: 'Agents workspace' }).evaluate(element => ({
+          width: element.clientWidth, scroll: element.scrollWidth,
+        }));
+        assert(dashboard.scroll <= dashboard.width, `Expanded sessions overflow at ${width}px`);
+        await sessionSummary.click();
+      }
       const bounds = await nav.boundingBox();
       assert(bounds && bounds.x >= 0 && bounds.x + bounds.width <= width && bounds.y + bounds.height <= 701);
     }
@@ -166,7 +278,7 @@ try {
   await page.waitForFunction(async () => Boolean((await navigator.serviceWorker.getRegistration())?.active));
   if (process.env.XLAB_BROWSER_SCREENSHOT) {
     await open('Agents');
-    await page.getByRole('heading', { name: 'fixture-agent', exact: true }).waitFor();
+    await page.getByRole('heading', { name: 'XLab Bash', exact: true }).waitFor();
     await page.getByText('Native Phone Keyboard', { exact: true }).waitFor({ state: 'hidden' });
     await page.screenshot({ path: process.env.XLAB_BROWSER_SCREENSHOT });
   }

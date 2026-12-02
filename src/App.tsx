@@ -7,6 +7,8 @@ import {
   FolderOpen,
   Keyboard,
   KeyboardOff,
+  Maximize,
+  Minimize,
   Minus,
   Plus,
   Search,
@@ -129,6 +131,7 @@ export default function App() {
   // Message for the sign-in screen when the login ran out while the app was open
   const [signedOutNotice, setSignedOutNotice] = useState<string | null>(null);
   const [activeView, setActiveView] = useState<string>('agents');
+  const [immersive, setImmersive] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsTab, setSettingsTab] = useState<SettingsTab>('display');
   const [toast, setToast] = useState<string | null>(null);
@@ -523,6 +526,12 @@ export default function App() {
   const repoSession = activeSession?.container?.tmuxSession ?? activeSession?.tmuxSession;
   const repoHost = hosts.find(host => host.id === activeSession?.hostId);
   const isTerminalActive = Boolean(activeSession);
+  const hideNavigation = immersive && isTerminalActive;
+
+  function openQuickConnectForm() {
+    setActiveView('hosts');
+    setQuickConnectOpen(true);
+  }
 
   function selectDestination(destination: WorkspaceDestination) {
     if (destination === 'settings') {
@@ -543,15 +552,15 @@ export default function App() {
     <div ref={workspaceRef} className="workspace relative flex w-full flex-col overflow-hidden bg-black text-zinc-100">
       <OfflineIndicator />
 
-      <div className="hidden shrink-0 md:flex md:items-center md:justify-between md:gap-3 md:border-b md:border-zinc-800 md:px-5 md:py-2">
+      {!hideNavigation && <div className="hidden shrink-0 md:flex md:items-center md:justify-between md:gap-3 md:border-b md:border-zinc-800 md:px-5 md:py-2">
         <div className="flex items-center gap-2 border-b border-zinc-800 px-4 py-2 font-display text-lg font-semibold md:border-0 md:p-0">
           <span className="btn-accent-soft grid size-9 place-items-center rounded-xl border"><Terminal size={18} /></span>
           XLab Bash
         </div>
         <WorkspaceNav current={currentDestination} select={selectDestination} />
         <button type="button" className="btn-accent inline-flex min-h-10 shrink-0 items-center gap-2 rounded-xl px-3 text-sm font-semibold"
-          onClick={() => { setActiveView('hosts'); setQuickConnectOpen(true); }}><Zap size={16} />Quick Connect</button>
-      </div>
+          onClick={openQuickConnectForm}><Zap size={16} />Quick Connect</button>
+      </div>}
 
       {isTerminalActive && <header className="w-full shrink-0 border-b border-zinc-800 bg-black">
         <div className="flex min-h-11 items-center gap-1 overflow-x-auto px-2 no-scrollbar" aria-label="Terminal sessions">
@@ -607,6 +616,12 @@ export default function App() {
 
         {/* Right: Compact Terminal & App Controls */}
         <div className="flex min-h-11 flex-wrap items-center justify-end gap-1 border-t border-zinc-800 px-2">
+          <button type="button" onClick={() => setImmersive(value => !value)}
+            title={immersive ? 'Show navigation' : 'Immersive terminal'}
+            className="mr-auto inline-flex min-h-10 items-center gap-1.5 rounded-lg px-2 text-xs text-zinc-300 hover:bg-zinc-900">
+            {immersive ? <Minimize size={15} aria-hidden="true" /> : <Maximize size={15} aria-hidden="true" />}
+            {immersive ? 'Show navigation' : 'Immersive'}
+          </button>
           {(activeSession?.container?.tmuxSession || activeSession?.tmuxSession) && (
             <button type="button" onClick={() => closeSession(activeSession.id)}
               title="Disconnect from tmux" className="h-9 px-2 rounded-lg text-xs text-zinc-300 hover:bg-zinc-900">
@@ -709,7 +724,8 @@ export default function App() {
           />
         )}
 
-        {activeView === 'agents' && <AgentsView hosts={hosts} attach={(target, name) => {
+        {activeView === 'agents' && <AgentsView hosts={hosts} quickConnect={openQuickConnectForm}
+          openHosts={() => selectDestination('hosts')} openFiles={() => selectDestination('files')} attach={(target, name) => {
           const host = hosts.find(item => item.id === target.hostId);
           if (!host) return;
           if (target.containerId) openContainer(host, { id: target.containerId, username: target.username, tmuxSession: name });
@@ -796,9 +812,9 @@ export default function App() {
         )}
       </main>
 
-      <div className="shrink-0 md:hidden">
+      {!hideNavigation && <div className="shrink-0 md:hidden">
         <WorkspaceNav current={currentDestination} select={selectDestination} />
-      </div>
+      </div>}
 
       {/* Host Key Fingerprint Verification Modal */}
       {activeSession?.hostKeyPrompt && (
