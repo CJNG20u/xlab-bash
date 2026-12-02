@@ -14,7 +14,7 @@ import {
 } from 'lucide-react';
 import React, { useState } from 'react';
 import { api, ApiError } from '../lib/api.ts';
-import type { AuthType, HostPayload, HostSummary, QuickConnectTarget } from '../types/index.ts';
+import type { AuthType, HostPayload, HostSummary, QuickConnectTarget, TmuxSession } from '../types/index.ts';
 import { PWAInstallButton } from './PWAInstallButton.tsx';
 
 interface HostsViewProps {
@@ -22,6 +22,7 @@ interface HostsViewProps {
   encryptionKeyConfigured: boolean;
   onHostsChange: (hosts: HostSummary[]) => void;
   onConnectSaved: (host: HostSummary) => void;
+  onConnectTmux: (host: HostSummary, name: string) => void;
   onConnectQuick: (target: QuickConnectTarget) => void;
   onOpenFiles: (host: HostSummary) => void;
   onToast: (message: string) => void;
@@ -57,10 +58,29 @@ export const HostsView: React.FC<HostsViewProps> = ({
   encryptionKeyConfigured,
   onHostsChange,
   onConnectSaved,
+  onConnectTmux,
   onOpenFiles,
   onConnectQuick,
   onToast,
 }) => {
+  const [tmuxHost, setTmuxHost] = useState<HostSummary | null>(null);
+  const [tmuxSessions, setTmuxSessions] = useState<TmuxSession[]>([]);
+  const [tmuxBusy, setTmuxBusy] = useState(false);
+  const [tmuxError, setTmuxError] = useState<string | null>(null);
+  const openTmux = async (host: HostSummary) => {
+    setTmuxHost(host);
+    setTmuxBusy(true);
+    setTmuxError(null);
+    setTmuxSessions([]);
+    try {
+      const result = await api.listTmuxSessions(host.id);
+      setTmuxSessions(result.sessions);
+    } catch (err) {
+      setTmuxError(err instanceof Error ? err.message : 'Unable to list tmux sessions.');
+    } finally {
+      setTmuxBusy(false);
+    }
+  };
   const [modalOpen, setModalOpen] = useState(false);
   const [form, setForm] = useState<HostFormState>(EMPTY_FORM);
   const [saving, setSaving] = useState(false);
@@ -434,6 +454,11 @@ export const HostsView: React.FC<HostsViewProps> = ({
                     <Play className="w-3.5 h-3.5 fill-current" />
                     <span>Connect</span>
                   </button>
+                  <button type="button" onClick={() => void openTmux(h)}
+                    className="h-11 px-3 rounded-xl border border-zinc-800 text-sm text-zinc-200 hover:bg-zinc-900"
+                    title="List running tmux sessions" aria-label={`Running sessions on ${h.name}`}>
+                    Sessions
+                  </button>
                   <button
                     type="button"
                     onClick={() => onOpenFiles(h)}
@@ -455,6 +480,33 @@ export const HostsView: React.FC<HostsViewProps> = ({
           </div>
         )}
       </div>
+
+      {tmuxHost && (
+        <div role="dialog" aria-modal="true" aria-label="Running tmux sessions"
+          className="fixed inset-0 z-50 bg-black/85 flex items-center justify-center p-4">
+          <div className="w-full max-w-md rounded-2xl border border-zinc-700 bg-zinc-950 p-5 space-y-4">
+            <div className="flex items-center justify-between">
+              <h2 className="font-semibold">Running Sessions · {tmuxHost.name}</h2>
+              <button type="button" onClick={() => setTmuxHost(null)} aria-label="Close sessions"><X className="w-5 h-5" /></button>
+            </div>
+            {tmuxBusy && <p className="text-sm text-zinc-400">Checking tmux sessions…</p>}
+            {tmuxError && <p role="alert" className="text-sm text-red-400">{tmuxError}</p>}
+            {!tmuxBusy && !tmuxError && tmuxSessions.length === 0 && <p className="text-sm text-zinc-400">No sessions found. Start Codex or Claude inside tmux on this host.</p>}
+            <div className="space-y-2 max-h-80 overflow-y-auto">
+              {tmuxSessions.map(item => (
+                <button key={item.name} type="button"
+                  onClick={() => { onConnectTmux(tmuxHost, item.name); setTmuxHost(null); }}
+                  className="w-full text-left rounded-xl border border-zinc-800 p-3 hover:bg-zinc-900">
+                  <span className="font-mono text-sm">{item.name}</span>
+                  <span className="block text-xs text-zinc-400">{item.windows} window(s) · {item.attached ? 'Attached elsewhere' : 'Detached'} · Tap to connect</span>
+                </button>
+              ))}
+            </div>
+            <button type="button" onClick={() => void openTmux(tmuxHost)}
+              className="rounded-lg border border-zinc-700 px-4 py-2 text-sm">Refresh</button>
+          </div>
+        </div>
+      )}
 
       {/* Add / Edit Host Modal */}
       {modalOpen && (
