@@ -1,14 +1,16 @@
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { test, type TestContext } from 'node:test';
 import { api } from '../src/lib/api.ts';
+import { probeTools } from '../server/agentCommands.ts';
 import {
   containerSessionsCommand,
+  containerScriptCommand,
   containerTerminalCommand,
   listContainersCommand,
   readContainerList,
@@ -47,6 +49,7 @@ exec "$@"`);
   bin('runuser', `test "$1" = -u && test "$2" = uli && test "$3" = -- || exit 1
 shift 3
 export TMUX_OWNER_CHECKED=yes
+if test -n "$FIXTURE_USER_HOME"; then export HOME="$FIXTURE_USER_HOME"; fi
 exec "$@"`);
   const env = { ...process.env, PATH: dir + ':/usr/bin:/bin' };
   const run = (command: string, overrides = {}) => {
@@ -56,6 +59,20 @@ exec "$@"`);
   };
   return { bin, dir, env, run };
 }
+
+test('probes OpenCode in the selected container owner’s home', t => {
+  const { bin, dir, run } = fixture(t);
+  bin('sh', 'exec /bin/sh "$@"');
+  const home = join(dir, 'container home');
+  const localBin = join(home, '.opencode', 'bin');
+  mkdirSync(localBin, { recursive: true });
+  writeFileSync(join(localBin, 'opencode'), '#!/bin/sh\nexit 99\n', { mode: 0o700 });
+  const env = { PATH: dir, HOME: dir, FIXTURE_USER_HOME: home, XDG_BIN_DIR: '' };
+  const result = run(containerScriptCommand('113', 'uli', probeTools), env);
+  assert.equal(result.code, 0, result.stderr);
+  assert.ok(result.stdout.split('\n').includes('opencode'));
+  assert.ok(!run(containerScriptCommand('113', 'root', probeTools), env).stdout.split('\n').includes('opencode'));
+});
 
 test('detects pct with direct or noninteractive sudo access and parses running and stopped containers', t => {
   const { run } = fixture(t);
@@ -84,13 +101,13 @@ case "$1" in
     test "$2" = -F && test "$3" = 'session #{session_name} #{session_windows} #{session_attached}' || exit 4
     printf '  session\\tcodex  1\\t2  \\r\\n session claude 1 0\\r\\n'
     ;;
-  list-panes) printf '%s\\n' 'pane\tcodex\tcodex' ' pane  codex gemini' 'pane\tcodex\tcodex' 'pane\tclaude\tnode' ;;
+  list-panes) printf '%s\\n' 'pane\tcodex\tcodex' ' pane  codex gemini' 'pane\tcodex\tcodex' 'pane\tclaude\tnode' 'pane\tclaude\topencode' ;;
   *) exit 2 ;;
 esac`);
   for (const env of [{}, { DENY_PCT: 'yes', ALLOW_SUDO: 'yes' }]) {
     assert.deepEqual(readTmuxSessions(run(containerSessionsCommand('113', 'uli'), env)), [
       { name: 'codex', windows: 1, attached: true, agents: ['Codex', 'Gemini CLI'] },
-      { name: 'claude', windows: 1, attached: false },
+      { name: 'claude', windows: 1, attached: false, agents: ['OpenCode'] },
     ]);
   }
 });
@@ -215,7 +232,7 @@ test('authenticated SSH attaches to a container PTY, launches agents and scopes 
     test -t 0 && exit 3
     printf ' session\\twork  1  2 \\r\\n'
     ;;
-  list-panes) printf '%s\\n' 'pane\twork\tclaude' ;;
+  list-panes) printf '%s\\n' 'pane\twork\tclaude' 'pane\twork\topencode' ;;
   attach-session)
     test "$TMUX_OWNER_CHECKED" = yes && test "$2" = -t && test "$3" = =work && test -t 0 || exit 3
     echo tmux-client-ready
@@ -223,12 +240,20 @@ test('authenticated SSH attaches to a container PTY, launches agents and scopes 
     printf 'pane received: %s\\n' "$line"
     ;;
   new-session)
-    test "$TMUX_OWNER_CHECKED" = yes && test "$4" = agent-work || exit 3
-    printf '%s\n' "$7" > ${JSON.stringify(join(dir, 'hook-environment'))}
+    test "$TMUX_OWNER_CHECKED" = yes || exit 3
+    case "$4" in
+      agent-work) printf '%s\n' "$7" > ${JSON.stringify(join(dir, 'hook-environment'))} ;;
+      opencode-work)
+        test "$PWD" = ${JSON.stringify(dir)} && test "$5" = env &&
+          test "$7" = ${JSON.stringify(join(dir, 'opencode'))} && test "$#" = 7
+        ;;
+      *) exit 3 ;;
+    esac
     ;;
   *) exit 2 ;;
 esac`);
     bin('codex', 'exit 0');
+    bin('opencode', 'exit 0');
     const hostKey = generateKeyPairSync('rsa', {
       modulusLength: 2048,
       privateKeyEncoding: { type: 'pkcs1', format: 'pem' },
@@ -351,7 +376,7 @@ esac`);
     assert.match((await stopped.json()).error, /uli in LXC 102.*not running/);
     const nested = await fetch(base + path + '/113/tmux?user=uli', { headers });
     assert.equal(nested.status, 200);
-    assert.deepEqual((await nested.json()).sessions, [{ name: 'work', windows: 1, attached: true, agents: ['Claude Code'] }]);
+    assert.deepEqual((await nested.json()).sessions, [{ name: 'work', windows: 1, attached: true, agents: ['Claude Code', 'OpenCode'] }]);
 
     const agentTarget = { hostId: host.id, containerId: '113', username: 'uli' };
     const post = (route: string, body: object, auth = headers) =>
@@ -362,6 +387,9 @@ esac`);
     const { tools } = await detected.json();
     assert.ok(tools.includes('codex'));
     assert.ok(tools.includes('bash'));
+    assert.ok(tools.includes('opencode'));
+    const openCode = await post('/api/agents/launch', { ...agentTarget, session: 'opencode-work', path: dir, tool: 'opencode' });
+    assert.equal(openCode.status, 201, await openCode.text());
     const invalidLaunch = await post('/api/agents/launch', { ...agentTarget, session: 'bad;echo', path: dir, tool: 'codex' });
     assert.equal(invalidLaunch.status, 400);
     const launched = await post('/api/agents/launch', { ...agentTarget, session: 'agent-work', path: dir, tool: 'codex' });

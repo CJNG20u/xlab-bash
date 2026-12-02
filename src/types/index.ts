@@ -1,5 +1,12 @@
 export type AuthType = 'password' | 'key';
 
+export const agentTools = ['codex', 'claude', 'gemini', 'opencode', 'bash'] as const;
+export type AgentTool = (typeof agentTools)[number];
+
+export function isAgentTool(value: unknown): value is AgentTool {
+  return agentTools.some(tool => tool === value);
+}
+
 export interface HostSummary {
   id: string;
   name: string;

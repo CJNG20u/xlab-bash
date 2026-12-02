@@ -7,13 +7,14 @@ import { decryptSecret, encryptSecret } from './crypto.ts';
 import { getConfig, listHosts, setConfig } from './db.ts';
 import { getJwtSecret } from './secrets.ts';
 import { classifyHook, pushEvents, safePushEndpoint, type PushEvent } from './pushEvents.ts';
+import type { AgentTool } from '../src/types/index.ts';
 
 interface HookTarget {
   hostId: string;
   containerId?: string;
   username: string;
   session: string;
-  tool: string;
+  tool: AgentTool;
 }
 
 interface Device {
@@ -52,7 +53,7 @@ function saveDevices(items: Device[]) {
 
 export function hookEnvironment(target: HookTarget): Record<string, string> {
   const url = publicUrl();
-  if (!url || target.tool === 'bash') return {};
+  if (!url || target.tool === 'bash' || target.tool === 'opencode') return {};
   const token = jwt.sign(target, hookKey(), { audience: scope, expiresIn: '30d' });
   return { XLAB_EVENT_URL: new URL('/api/agent-hook', url).href, XLAB_EVENT_TOKEN: token };
 }

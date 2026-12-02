@@ -1,23 +1,36 @@
 import { quote, validTmuxName } from './proxmox.ts';
+import { agentTools, isAgentTool, type AgentTool } from '../src/types/index.ts';
 
-export const agentTools = ['codex', 'claude', 'gemini', 'bash'] as const;
+// Use the target account's PATH first, then the OpenCode installer's common user directories.
+const findOpenCode = `for directory in "${'$'}{XDG_BIN_DIR:-}" "${'$'}{HOME:+$HOME/.opencode/bin}" "${'$'}{HOME:+$HOME/.local/bin}" "${'$'}{HOME:+$HOME/bin}"; do
+  if test -n "$directory"; then PATH="${'$'}{PATH:+$PATH:}$directory"; fi
+done
+export PATH
+opencode_path=$(command -v opencode) && test -f "$opencode_path" && test -x "$opencode_path"`;
+
 export const probeTools = agentTools.map(tool =>
-  `if command -v ${tool} >/dev/null 2>&1; then printf '%s\\n' ${tool}; fi`,
+  `if ${tool === 'opencode' ? `( ${findOpenCode} )` : `command -v ${tool} >/dev/null 2>&1`}; then printf '%s\\n' ${tool}; fi`,
 ).join('\n');
 
 export function launchCommand(session: unknown, path: unknown, tool: unknown,
-  environment: (session: string, tool: string) => Record<string, string> = () => ({})): string {
+  environment: (session: string, tool: AgentTool) => Record<string, string> = () => ({})): string {
   if (!validTmuxName(session)) throw new Error('Use 1–64 letters, digits, underscores or hyphens for the session name.');
   if (typeof path !== 'string' || !path.startsWith('/') || path.length > 4096 ||
       /[\x00-\x1f\x7f]/.test(path) || path.split('/').includes('..')) {
     throw new Error('Enter an absolute directory without parent traversal.');
   }
-  if (typeof tool !== 'string' || !agentTools.some(item => item === tool)) throw new Error('Unknown agent.');
+  if (!isAgentTool(tool)) throw new Error('Unknown agent.');
   const variables = Object.entries(environment(session, tool)).map(([key, value]) => quote(`${key}=${value}`));
+  const lookup = tool === 'opencode' ? findOpenCode : `command -v ${tool} >/dev/null 2>&1`;
+  const resolvePath = tool === 'opencode'
+    ? 'case "$opencode_path" in /*) ;; *) opencode_path="$PWD/$opencode_path" ;; esac\n'
+    : '';
+  const command = tool === 'opencode' ? ['"PATH=$PATH"', '"$opencode_path"'] : [tool];
   return `unset TMUX TMUX_TMPDIR CDPATH
-command -v ${tool} >/dev/null 2>&1 || { echo 'Selected CLI is unavailable in the remote PATH.' >&2; exit 127; }
-cd ${quote(path)} 2>/dev/null || exit 66
-exec tmux new-session -d -s ${quote(session)} env ${[...variables, tool].join(' ')}${tool === 'bash' ? ' -i' : ''}`;
+{ ${lookup}
+} || { echo 'Selected CLI is unavailable in the remote PATH.' >&2; exit 127; }
+${resolvePath}cd ${quote(path)} 2>/dev/null || exit 66
+exec tmux new-session -d -s ${quote(session)} env ${[...variables, ...command].join(' ')}${tool === 'bash' ? ' -i' : ''}`;
 }
 
 export function repositoryCommand(session: unknown): string {

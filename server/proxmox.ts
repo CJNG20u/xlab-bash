@@ -118,6 +118,8 @@ const agents = new Map([
   ['codex', 'Codex'],
   ['claude', 'Claude Code'],
   ['gemini', 'Gemini CLI'],
+  ['opencode', 'OpenCode'],
+  ['opencode.exe', 'OpenCode'],
 ]);
 
 export function parseTmuxSessions(output: string): TmuxSession[] {

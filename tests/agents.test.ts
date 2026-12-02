@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { githubRepository, launchCommand, repositoryCommand } from '../server/agentCommands.ts';
+import { githubRepository, launchCommand, probeTools, repositoryCommand } from '../server/agentCommands.ts';
 import { classifyHook, safePushEndpoint } from '../server/pushEvents.ts';
 import { parseTmuxSessions, quote } from '../server/proxmox.ts';
 
@@ -14,6 +14,27 @@ test('launcher rejects unsafe session, path and executable values', () => {
   assert.throws(() => launchCommand('one', '/tmp\nnext', 'bash'), /absolute directory/);
   assert.throws(() => launchCommand('one', '/tmp', 'bash; id'), /Unknown agent/);
   assert.throws(() => repositoryCommand('project:other'), /Invalid tmux session/);
+});
+
+test('detects executable OpenCode through PATH and user-local installation directories', t => {
+  const home = mkdtempSync(join(tmpdir(), 'xlab opencode-'));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const custom = join(home, 'custom');
+  const path = join(home, 'path');
+  const env = { PATH: path, HOME: home, XDG_BIN_DIR: custom };
+  const run = (command: string) => spawnSync('/bin/sh', ['-c', command], { env, encoding: 'utf8' });
+  assert.equal(run(probeTools).stdout, '');
+  assert.equal(run(launchCommand('open', home, 'opencode')).status, 127);
+  for (const directory of [path, custom, join(home, '.opencode/bin'), join(home, '.local/bin'), join(home, 'bin')]) {
+    mkdirSync(directory, { recursive: true });
+    const executable = join(directory, 'opencode');
+    writeFileSync(executable, '#!/bin/sh\n', { mode: 0o644 });
+    assert.equal(run(probeTools).stdout, '');
+    rmSync(executable);
+    writeFileSync(executable, '#!/bin/sh\n', { mode: 0o755 });
+    assert.equal(run(probeTools).stdout, 'opencode\n');
+    rmSync(executable);
+  }
 });
 
 test('isolated tmux launch preserves literal cwd, rejects duplicates and reads Git without editing the index', t => {
@@ -26,6 +47,7 @@ test('isolated tmux launch preserves literal cwd, rejects duplicates and reads G
   const bin = join(tmp, 'bin');
   mkdirSync(bin);
   writeFileSync(join(bin, 'tmux'), `#!/bin/sh\nexec ${quote(tmux)} -f /dev/null -S ${quote(sock)} "$@"\n`, { mode: 0o755 });
+  writeFileSync(join(bin, 'env'), '#!/bin/sh\nexec /usr/bin/env "$@"\n', { mode: 0o755 });
   const env = { ...process.env, HOME: tmp, PATH: `${bin}:${process.env.PATH}` };
   const run = (command: string) => spawnSync('sh', ['-c', command], { cwd: tmp, env, encoding: 'utf8' });
   const git = (...args: string[]) => execFileSync('git', ['-C', dir, ...args], { env, encoding: 'utf8' });
@@ -59,6 +81,21 @@ test('isolated tmux launch preserves literal cwd, rejects duplicates and reads G
   assert.notEqual(run(repositoryCommand('fix')).status, 0);
   assert.notEqual(run('test -e escaped').status, 0);
 
+  const openCodeHome = join(tmp, 'OpenCode home');
+  const openCodeBin = join(openCodeHome, '.opencode', 'bin');
+  const marker = join(tmp, 'opencode-launch');
+  mkdirSync(openCodeBin, { recursive: true });
+  writeFileSync(join(openCodeBin, 'opencode'), `#!/bin/sh\nprintf "%s\\n" "$PWD" "${'$'}{0%/*}" > ${quote(marker)}\nexec /bin/sleep 60\n`, { mode: 0o755 });
+  const openCode = run(`export HOME=${quote(openCodeHome)} PATH=${quote(bin)}
+${launchCommand('open', dir, 'opencode')}`);
+  assert.equal(openCode.status, 0, openCode.stderr);
+  assert.equal(run(`tmux display-message -p -t '=open:' '#{pane_current_path}'`).stdout.trimEnd(), dir);
+  assert.equal(run('tmux has-session -t =open').status, 0);
+  // Wait for the pane to run the executable before reading its recorded working directory.
+  const ready = run(`for attempt in 1 2 3 4 5; do test -s ${quote(marker)} && exit 0; sleep 0.1; done; exit 1`);
+  assert.equal(ready.status, 0, ready.stderr);
+  assert.equal(readFileSync(marker, 'utf8'), `${dir}\n${openCodeBin}\n`);
+
   git('config', 'filter.fixture.clean', `touch ${quote(join(tmp, 'filter-ran'))}`);
   writeFileSync(join(dir, '.gitattributes'), 'tracked filter=fixture\n');
   const filtered = run(repositoryCommand('fixture'));
@@ -69,8 +106,15 @@ test('isolated tmux launch preserves literal cwd, rejects duplicates and reads G
 });
 
 test('agent matches and sanitized GitHub origin parsing', () => {
-  const sessions = parseTmuxSessions('session work 1 0\npane work codex\npane work claude\npane work gemini');
-  assert.deepEqual(sessions[0].agents, ['Codex', 'Claude Code', 'Gemini CLI']);
+  const sessions = parseTmuxSessions([
+    'session work 1 0', 'pane work codex', 'pane work claude', 'pane work gemini',
+    'pane work opencode', 'pane work opencode.exe',
+    'session opencode 1 0', 'pane opencode opencode-helper',
+    'session packaged 1 0', 'pane packaged opencode.exe',
+  ].join('\n'));
+  assert.deepEqual(sessions[0].agents, ['Codex', 'Claude Code', 'Gemini CLI', 'OpenCode']);
+  assert.equal(sessions[1].agents, undefined);
+  assert.deepEqual(sessions[2].agents, ['OpenCode']);
   assert.equal(githubRepository('https://github.com/owner/repo.git'), 'owner/repo');
   assert.equal(githubRepository('https://token@github.com/owner/repo.git'), undefined);
   assert.equal(githubRepository('https://github.com.example.test/owner/repo.git'), undefined);

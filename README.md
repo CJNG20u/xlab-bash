@@ -75,7 +75,7 @@ This uses your existing SSH connection settings and needs tmux only inside the L
 
 ### AI command center
 
-Open **Agents** for tmux sessions on saved SSH hosts and running Proxmox containers. Save the Linux account used inside each container, then tap **Attach** to resume a session. The view refreshes 30 seconds after each scan. Search by session, target, or agent and filter by tmux attachment. Pane process names identify Codex, Claude Code, and Gemini CLI when visible to tmux. The attachment label reports tmux clients. The dashboard shows **Activity: Unknown** because the server currently has no live activity feed.
+Open **Agents** for tmux sessions on saved SSH hosts and running Proxmox containers. Save the Linux account used inside each container, then tap **Attach** to resume a session. The view refreshes 30 seconds after each scan. Search by session, target, or agent and filter by tmux attachment. Pane process names identify Codex, Claude Code, Gemini CLI, and OpenCode when visible to tmux. The attachment label reports tmux clients.
 
 To start a session, open **New session**, pick a target, enter an absolute repository directory, choose an agent or Bash, and confirm **Launch and attach**. **Detect tools** checks the remote account’s noninteractive PATH. The browser remembers container usernames, recent directories, and the last agent used per target and account.
 

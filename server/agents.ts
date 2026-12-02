@@ -3,7 +3,8 @@ import { Router } from 'express';
 import { getHostWithSecrets } from './db.ts';
 import { containerScriptCommand, validateContainerId, validateContainerUser } from './proxmox.ts';
 import { runSavedHostCommand } from './tmux.ts';
-import { agentTools, githubRepository, launchCommand, probeTools, repositoryCommand } from './agentCommands.ts';
+import { agentTools } from '../src/types/index.ts';
+import { githubRepository, launchCommand, probeTools, repositoryCommand } from './agentCommands.ts';
 
 export function resolveTarget(raw: Record<string, unknown>) {
   if (typeof raw.hostId !== 'string') throw new Error('Select a saved host.');

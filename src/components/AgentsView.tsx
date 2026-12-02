@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
-import { Asterisk, Bot, ChevronDown, CodeXml, FolderOpen, GitBranch, Plus, RefreshCw, Server, Settings2, Sparkle, Terminal, X, Zap } from 'lucide-react';
+import { Asterisk, Bot, ChevronDown, CodeXml, FolderOpen, GitBranch, Plus, RefreshCw, ScanLine, Server, Settings2, Sparkle, Terminal, X, Zap, type LucideIcon } from 'lucide-react';
 import { RepositoryPanel } from './RepositoryPanel.tsx';
 import { api, request } from '../lib/api.ts';
-import type { HostSummary, TmuxSession } from '../types/index.ts';
+import { agentTools, isAgentTool, type AgentTool, type HostSummary, type TmuxSession } from '../types/index.ts';
 
 export interface AgentTarget {
   hostId: string;
@@ -19,13 +19,13 @@ interface TargetRow extends AgentTarget {
   containerError?: string;
 }
 
-const agents = {
+const agents: Record<AgentTool, { label: string; color: string; Icon: LucideIcon }> = {
   codex: { label: 'Codex', color: '#22d3ee', Icon: CodeXml },
   claude: { label: 'Claude Code', color: '#f97316', Icon: Asterisk },
   gemini: { label: 'Gemini CLI', color: '#a78bfa', Icon: Sparkle },
+  opencode: { label: 'OpenCode', color: '#60a5fa', Icon: ScanLine },
   bash: { label: 'Bash', color: '#d4d4d8', Icon: Terminal },
 };
-const labels: Record<string, string> = Object.fromEntries(Object.entries(agents).map(([id, agent]) => [id, agent.label]));
 const button = 'min-h-11 rounded-lg border border-zinc-700 px-3 disabled:opacity-40 hover:bg-zinc-900';
 const field = 'min-h-11 w-full rounded-lg border border-zinc-700 bg-black px-3 text-white';
 const keyOf = (row: AgentTarget) => JSON.stringify([row.hostId, row.containerId ?? '']);
@@ -62,7 +62,7 @@ export function AgentsView({ hosts, attach, quickConnect, openHosts, openFiles }
   attach: (target: AgentTarget, session: string) => void;
 }) {
   const [users, setUsers] = useState(() => load<Record<string, string>>('xlab-agent-users', {}));
-  const [recent, setRecent] = useState(() => load<Record<string, { paths: string[]; tool: string }>>('xlab-agent-launch', {}));
+  const [recent, setRecent] = useState(() => load<Record<string, { paths: string[]; tool: AgentTool }>>('xlab-agent-launch', {}));
   const [rows, setRows] = useState<TargetRow[]>([]);
   const [discovering, setDiscovering] = useState(true);
   const targetInput = useRef<HTMLSelectElement>(null);
@@ -76,8 +76,8 @@ export function AgentsView({ hosts, attach, quickConnect, openHosts, openFiles }
   const [draftUser, setDraftUser] = useState<string>();
   const [path, setPath] = useState('');
   const [session, setSession] = useState('');
-  const [tool, setTool] = useState('codex');
-  const [installed, setInstalled] = useState<string[]>();
+  const [tool, setTool] = useState<AgentTool>('codex');
+  const [installed, setInstalled] = useState<AgentTool[]>();
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
   const launchLock = useRef(false);
@@ -132,7 +132,7 @@ export function AgentsView({ hosts, attach, quickConnect, openHosts, openFiles }
   useEffect(() => {
     setInstalled(undefined);
     setPath(preference?.paths[0] ?? '');
-    setTool(preference?.tool ?? 'codex');
+    setTool(isAgentTool(preference?.tool) ? preference.tool : 'codex');
     setMessage('');
   }, [selected, savedUser]);
 
@@ -149,7 +149,7 @@ export function AgentsView({ hosts, attach, quickConnect, openHosts, openFiles }
   async function execute(launch: boolean) {
     if (!target || !username || !validUser || launchLock.current) return;
     const details = { hostId: target.hostId, containerId: target.containerId, username };
-    if (launch && !window.confirm(`Launch ${labels[tool]} as ${username} in ${session}?`)) return;
+    if (launch && !window.confirm(`Launch ${agents[tool].label} as ${username} in ${session}?`)) return;
     launchLock.current = true;
     setBusy(true);
     setMessage('');
@@ -158,8 +158,9 @@ export function AgentsView({ hosts, attach, quickConnect, openHosts, openFiles }
         method: 'POST', body: JSON.stringify({ ...details, path, session, tool }),
       });
       if (!launch) {
-        setInstalled(result.tools ?? []);
-        setMessage(result.tools?.length ? `Installed: ${result.tools.map(item => labels[item]).join(', ')}` : 'No supported CLI found.');
+        const available = result.tools?.filter(isAgentTool) ?? [];
+        setInstalled(available);
+        setMessage(available.length ? `Installed: ${available.map(item => agents[item].label).join(', ')}` : 'No supported CLI found.');
         return;
       }
       const next = { ...recent, [historyKey]: { tool, paths: [path, ...(preference?.paths ?? []).filter(p => p !== path)].slice(0, 8) } };
@@ -221,16 +222,18 @@ export function AgentsView({ hosts, attach, quickConnect, openHosts, openFiles }
           <label>Repository directory<input className={field} required value={path} list="agent-paths" placeholder="/home/user/project" onChange={event => setPath(event.target.value)} /></label>
           <datalist id="agent-paths">{preference?.paths.map(item => <option key={item} value={item} />)}</datalist>
           <label>Session name<input className={field} required pattern="[A-Za-z0-9_\\-]{1,64}" value={session} onChange={event => setSession(event.target.value)} /></label>
-          <fieldset className="grid grid-cols-2 gap-2 sm:col-span-2 sm:grid-cols-4">
+          <fieldset className="grid grid-cols-2 gap-2 sm:col-span-2 sm:grid-cols-5">
             <legend className="mb-2">Agent</legend>
-            {Object.entries(agents).map(([id, { label, color, Icon }]) =>
-              <label key={id} className="relative min-w-0">
+            {agentTools.map(id => {
+              const { label, color, Icon } = agents[id];
+              return <label key={id} className="relative min-w-0">
                 <input type="radio" name="agent" value={id} checked={tool === id}
                   onChange={() => setTool(id)} disabled={installed !== undefined && !installed.includes(id)}
                   className="peer sr-only" />
                 <span className="flex min-h-12 cursor-pointer items-center gap-2 rounded-xl border border-zinc-800 px-2 peer-checked:border-current peer-checked:bg-zinc-900 peer-focus-visible:outline-2 peer-disabled:cursor-not-allowed peer-disabled:opacity-40"
-                  style={{ color }}><Icon size={17} className="shrink-0" />{label}</span>
-              </label>)}
+                  style={{ color }}><Icon size={17} className="shrink-0" aria-hidden="true" />{label}</span>
+              </label>;
+            })}
           </fieldset>
           <div className="flex flex-wrap items-end gap-2">
             <button type="button" className={button} disabled={!target || !validUser} onClick={() => void execute(false)}>Detect tools</button>

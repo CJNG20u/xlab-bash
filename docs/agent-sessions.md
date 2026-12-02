@@ -2,6 +2,8 @@
 
 The Agents dashboard discovers tmux sessions on saved SSH hosts and running Proxmox containers. SSH hosts must have a previously verified host key. For containers, the saved host’s SSH account must be able to use Proxmox `pct`. Install tmux and the desired CLI using your normal target-machine setup. Launch and attach as the same Linux account so both operations use the same tmux socket.
 
+Choose **OpenCode** in **New Session** to launch it in the selected repository directory. Detection checks the target user's command PATH and the user-local locations `$XDG_BIN_DIR`, `~/.opencode/bin`, `~/.local/bin`, and `~/bin`. Use **Attach** to return to an OpenCode session still running in tmux.
+
 You can also start tmux on the target and attach from xlab-bash. This is useful when your CLI comes from a version manager loaded only by an interactive shell.
 
 ```sh
@@ -43,6 +45,8 @@ Add each event using the command-hook shape below. Gemini uses milliseconds for 
 
 Alerts reflect structured hook events. A turn ending is neither a test result nor a guarantee that the requested work succeeded. Claude’s API-failure hook is the supported error signal. Codex and Gemini error alerts and CLI crashes are currently unsupported. xlab-bash does not guess from terminal text, capture transcripts, or send hook input, prompt text, repository paths, or terminal output in notifications. A notification tap opens the session after authentication if it still exists.
 
+OpenCode push alerts in xlab-bash are currently unsupported. OpenCode's event API exposes structured events such as `permission.asked`, `session.execution.succeeded`, and `session.execution.failed`. It also offers an experimental server plugin push hook. OpenCode can share a background service across CLI clients, so a bridge would need to correlate the native session ID with the tmux session before forwarding an alert. An idle event alone does not establish a successful turn. [OpenCode event API](https://opencode.ai/docs/api) · [Server plugin hooks](https://opencode.ai/docs/build/plugins/server/) · [CLI background service](https://opencode.ai/docs/cli/)
+
 ## Docker upgrades
 
 From the existing deployment directory, keep `.env` and the mounted `./data` directory in place. For source builds on `main`:
@@ -74,4 +78,4 @@ npm install --prefix "$browser_tools" playwright
 NODE_PATH="$browser_tools/node_modules" node tests/workspace.browser.mjs
 ```
 
-The browser suite checks login, agent identity and attachment, persisted accent settings, fingerprint verification, terminal preservation across navigation, file browser entry, responsive layouts, and PWA registration. The host’s tmux session listing is supplied by a browser fixture. Backend regression tests exercise isolated local tmux and Git fixtures plus a simulated SSH/Proxmox target. Real Proxmox, all three installed AI agents, private GitHub Actions access, physical-device microphone permission, and end-to-end mobile push delivery require a configured deployment.
+The browser suite checks login, agent identity and attachment, persisted accent settings, fingerprint verification, terminal preservation across navigation, file browser entry, responsive layouts, and PWA registration. The host’s tmux session listing is supplied by a browser fixture. Backend regression tests exercise isolated local tmux and Git fixtures plus a simulated Proxmox target. Real Proxmox, installed AI agents, private GitHub Actions access, physical-device microphone permission, and end-to-end mobile push delivery require a configured deployment.

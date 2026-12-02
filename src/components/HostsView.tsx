@@ -519,7 +519,7 @@ export const HostsView: React.FC<HostsViewProps> = ({
             </div>
             {tmuxBusy && <p className="text-sm text-zinc-400">Checking tmux sessions…</p>}
             {tmuxError && <p role="alert" className="text-sm text-red-400">{tmuxError}</p>}
-            {!tmuxBusy && !tmuxError && tmuxSessions.length === 0 && <p className="text-sm text-zinc-400">No sessions found. Start Codex or Claude inside tmux on this host.</p>}
+            {!tmuxBusy && !tmuxError && tmuxSessions.length === 0 && <p className="text-sm text-zinc-400">No sessions found. Start an agent inside tmux on this host.</p>}
             <div className="space-y-2 max-h-80 overflow-y-auto">
               {tmuxSessions.map(item => (
                 <button key={item.name} type="button"
