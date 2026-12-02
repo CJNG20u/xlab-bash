@@ -149,10 +149,21 @@ export const api = {
 
   listContainers: (hostId: string) =>
     request<ContainerListing>(`/api/hosts/${encodeURIComponent(hostId)}/containers`),
-  listContainerSessions: (hostId: string, id: string, user: string) =>
-    request<{ sessions: TmuxSession[] }>(
+  listContainerSessions: async (hostId: string, id: string, user: string, signal?: AbortSignal) => {
+    const result = await request<{ sessions: TmuxSession[] } | null>(
       `/api/hosts/${encodeURIComponent(hostId)}/containers/${encodeURIComponent(id)}/tmux?${new URLSearchParams({ user })}`,
-    ),
+      { signal },
+    );
+    if (!Array.isArray(result?.sessions) || !result.sessions.every(session =>
+      session && typeof session.name === 'string' && Number.isSafeInteger(session.windows)
+      && typeof session.attached === 'boolean'
+      && (session.agents === undefined || (Array.isArray(session.agents)
+        && session.agents.every(agent => typeof agent === 'string')))
+    )) {
+      throw new Error('The server returned an invalid container sessions response.');
+    }
+    return result;
+  },
 
   // SFTP files
   listFiles: (hostId: string, path?: string) =>

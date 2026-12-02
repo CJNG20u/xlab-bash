@@ -270,7 +270,8 @@ async function startServer() {
     try {
       res.json({ sessions: await listContainerTmuxSessions(req.params.id, ctid, user) });
     } catch (err) {
-      res.status(502).json({ error: err instanceof Error ? err.message : 'Unable to list container sessions.' });
+      const detail = err instanceof Error ? ` ${err.message}` : '';
+      res.status(502).json({ error: `Unable to list tmux sessions for ${user} in LXC ${ctid}.${detail}` });
     }
   });
 

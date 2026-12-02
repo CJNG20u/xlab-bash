@@ -71,15 +71,24 @@ export function containerTerminalCommand(id: unknown, user: unknown, session: un
   ])]);
 }
 
+const sessionFormat = 'session #{session_name} #{session_windows} #{session_attached}';
+const paneFormat = 'pane #{session_name} #{pane_current_command}';
+
 export const tmuxListScript = `export LC_ALL=C
 command -v tmux >/dev/null 2>&1 || { echo 'tmux is not installed for this user.' >&2; exit 127; }
-tmux list-sessions -F 'session\t#{session_name}\t#{session_windows}\t#{session_attached}' || exit $?
-tmux list-panes -a -F 'pane\t#{session_name}\t#{pane_current_command}' 2>/dev/null || true`;
+tmux list-sessions -F ${quote(sessionFormat)} || exit $?
+tmux list-panes -a -F ${quote(paneFormat)} 2>/dev/null || true`;
 
 export function containerSessionsCommand(id: unknown, user: unknown): string {
+  const ctid = validateContainerId(id);
   const owner = validateContainerUser(user);
-  return containerCommand(id, 'exec', ['--', ...asContainerUser(owner, ['sh', '-c', `unset TMUX TMUX_TMPDIR
-${tmuxListScript}`])]);
+  const runTmux = ['exec', ctid, '--', ...asContainerUser(owner, [
+    'env', '-u', 'TMUX', '-u', 'TMUX_TMPDIR', 'LC_ALL=C', 'tmux',
+  ])].map(quote).join(' ');
+  return `{ ${selectPct}
+} >/dev/null
+pct_run ${runTmux} list-sessions -F ${quote(sessionFormat)} </dev/null || exit $?
+pct_run ${runTmux} list-panes -a -F ${quote(paneFormat)} </dev/null 2>/dev/null || true`;
 }
 
 export function parseContainers(output: string): ProxmoxContainer[] {
@@ -108,11 +117,11 @@ const agents = new Map([
 export function parseTmuxSessions(output: string): TmuxSession[] {
   const sessions = new Map<string, TmuxSession>();
   for (const row of output.split(/\r?\n/)) {
-    const [kind, name, value, attached] = row.split('\t');
+    const [kind, name, value, attached, extra] = row.trim().split(/[ \t]+/);
     if (!validTmuxName(name)) continue;
-    if (kind === 'session' && /^\d+$/.test(value) && /^\d+$/.test(attached)) {
+    if (kind === 'session' && extra === undefined && /^\d+$/.test(value) && /^\d+$/.test(attached)) {
       sessions.set(name, { name, windows: Number(value), attached: Number(attached) > 0 });
-    } else if (kind === 'pane') {
+    } else if (kind === 'pane' && attached === undefined) {
       const session = sessions.get(name);
       const agent = agents.get(value);
       if (session && agent && !session.agents?.includes(agent)) {
@@ -133,10 +142,16 @@ export function readContainerList(result: RemoteResult) {
 }
 
 export function readTmuxSessions(result: RemoteResult): TmuxSession[] {
-  if (result.code === 0) return parseTmuxSessions(result.stdout);
-  const error = result.stderr.trim();
+  if (result.code === 0) {
+    const sessions = parseTmuxSessions(result.stdout);
+    if (sessions.length) return sessions;
+    throw new Error(result.stderr.trim() || 'tmux returned no recognizable session rows.');
+  }
+  const error = result.stderr.trim() || result.stdout.trim();
   if (result.code === 1 && /^(?:no server running on [^\r\n]+|no sessions|error connecting to [^\r\n]+ \(No such file or directory\))$/.test(error)) {
     return [];
   }
-  throw new Error(error || 'Unable to list tmux sessions.');
+  throw new Error(error || (result.code === undefined
+    ? 'The remote tmux command closed without an exit status.'
+    : `The remote tmux command failed (exit ${result.code}).`));
 }

@@ -93,12 +93,16 @@ function ContainerSessions({ hostId, container, onBack, onConnect }: {
   const [error, setError] = useState<string>();
 
   useEffect(() => {
-    let active = true;
-    api.listContainerSessions(hostId, container.id, query.user)
-      .then(result => { if (active) setSessions(result.sessions); })
-      .catch(error => { if (active) setError(error.message); })
-      .finally(() => { if (active) setBusy(false); });
-    return () => { active = false; };
+    const { user } = query;
+    const controller = new AbortController();
+    const { signal } = controller;
+    api.listContainerSessions(hostId, container.id, user, signal)
+      .then(result => { if (!signal.aborted) setSessions(result.sessions); })
+      .catch(error => {
+        if (!signal.aborted) setError(error instanceof Error ? error.message : 'Unable to list tmux sessions.');
+      })
+      .finally(() => { if (!signal.aborted) setBusy(false); });
+    return () => controller.abort();
   }, [hostId, container.id, query]);
 
   return (
@@ -106,20 +110,23 @@ function ContainerSessions({ hostId, container, onBack, onConnect }: {
       <button type="button" className={action} onClick={onBack}>Back to containers</button>
       <form className="space-y-2" onSubmit={event => {
         event.preventDefault();
+        const user = username.trim();
+        if (!user) return;
         setBusy(true);
         setError(undefined);
         setSessions([]);
-        setQuery({ user: username });
+        setUsername(user);
+        setQuery({ user });
       }}>
         <label htmlFor="tmux-owner" className="block text-sm text-zinc-300">Linux user</label>
         <div className="flex flex-wrap gap-2">
           <input id="tmux-owner" required maxLength={32} value={username} autoCapitalize="none" spellCheck={false}
             onChange={event => setUsername(event.target.value)}
             className="min-h-11 min-w-0 flex-1 rounded-lg border border-zinc-700 bg-black px-3 text-base" />
-          <button type="submit" className={action} disabled={busy}>List sessions</button>
+          <button type="submit" className={action} disabled={!username.trim()}>List sessions</button>
         </div>
       </form>
-      {busy && <p role="status" className="text-sm text-zinc-400">Checking tmux sessions…</p>}
+      {busy && <p role="status" className="text-sm text-zinc-400">Checking tmux sessions for {query.user}…</p>}
       {error && <p role="alert" className="whitespace-pre-wrap break-words text-sm text-red-400">{error}</p>}
       {!busy && !error && sessions.length === 0 && (
         <p className="text-sm text-zinc-400">No tmux sessions found for {query.user}.</p>

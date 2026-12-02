@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { test, type TestContext } from 'node:test';
+import { api } from '../src/lib/api.ts';
 import {
   containerSessionsCommand,
   containerTerminalCommand,
@@ -18,13 +19,13 @@ function fixture(t: TestContext) {
   const dir = mkdtempSync(join(tmpdir(), 'xlab-pct-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const bin = (name: string, script: string) => writeFileSync(join(dir, name), '#!/bin/sh\n' + script, { mode: 0o700 });
-  bin('sh', 'exec /bin/sh "$@"');
+  bin('env', 'exec /usr/bin/env "$@"');
   bin('pct', `
 case "$1" in
   list)
     test "$DENY_PCT" = yes && test "$AS_SUDO" != yes && exit 1
     printf '%s\\n' 'VMID       Status     Lock         Name' \\
-      '101        running                 debian-dev' \\
+      '113        running                 cli' \\
       '102        stopped    backup       debian-backup'
     ;;
   enter)
@@ -32,7 +33,7 @@ case "$1" in
     echo "Entered $2"
     ;;
   exec)
-    test "$2" = 101 || { echo "container '$2' not running!" >&2; exit 255; }
+    test "$2" = 113 || { echo "container '$2' not running!" >&2; exit 255; }
     test "$3" = -- || exit 2
     shift 3
     exec "$@"
@@ -43,7 +44,7 @@ esac`);
 shift 2
 export AS_SUDO=yes
 exec "$@"`);
-  bin('runuser', `test "$1" = -u && test "$2" = dev-user && test "$3" = -- || exit 1
+  bin('runuser', `test "$1" = -u && test "$2" = uli && test "$3" = -- || exit 1
 shift 3
 export TMUX_OWNER_CHECKED=yes
 exec "$@"`);
@@ -62,7 +63,7 @@ test('detects pct with direct or noninteractive sudo access and parses running a
     assert.deepEqual(readContainerList(run(listContainersCommand, env)), {
       proxmox: true,
       containers: [
-        { id: '101', status: 'running', hostname: 'debian-dev' },
+        { id: '113', status: 'running', hostname: 'cli' },
         { id: '102', status: 'stopped', hostname: 'debian-backup' },
       ],
     });
@@ -74,43 +75,70 @@ test('detects pct with direct or noninteractive sudo access and parses running a
   assert.deepEqual(readContainerList({ code: 0, stdout: '', stderr: '' }), { proxmox: true, containers: [] });
 });
 
-test('runs nested tmux discovery as the requested owner and reports agent names only from pane commands', t => {
+test('runs formatted tmux discovery as the requested owner and accepts mixed whitespace and CRLF', t => {
   const { bin, run } = fixture(t);
   bin('tmux', `
 test "$TMUX_OWNER_CHECKED" = yes || exit 3
 case "$1" in
-  list-sessions) printf '%s\\n' 'session\twork\t2\t3' 'session\tclaude\t1\t0' ;;
-  list-panes) printf '%s\\n' 'pane\twork\tcodex' 'pane\twork\tgemini' 'pane\twork\tcodex' 'pane\tclaude\tnode' ;;
+  list-sessions)
+    test "$2" = -F && test "$3" = 'session #{session_name} #{session_windows} #{session_attached}' || exit 4
+    printf '  session\\tcodex  1\\t2  \\r\\n session claude 1 0\\r\\n'
+    ;;
+  list-panes) printf '%s\\n' 'pane\tcodex\tcodex' ' pane  codex gemini' 'pane\tcodex\tcodex' 'pane\tclaude\tnode' ;;
   *) exit 2 ;;
 esac`);
-  assert.deepEqual(readTmuxSessions(run(containerSessionsCommand('101', 'dev-user'))), [
-    { name: 'work', windows: 2, attached: true, agents: ['Codex', 'Gemini CLI'] },
-    { name: 'claude', windows: 1, attached: false },
-  ]);
+  for (const env of [{}, { DENY_PCT: 'yes', ALLOW_SUDO: 'yes' }]) {
+    assert.deepEqual(readTmuxSessions(run(containerSessionsCommand('113', 'uli'), env)), [
+      { name: 'codex', windows: 1, attached: true, agents: ['Codex', 'Gemini CLI'] },
+      { name: 'claude', windows: 1, attached: false },
+    ]);
+  }
+});
+
+test('sessions API client sends the container owner and distinguishes sessions from response errors', async t => {
+  const sessions = [{ name: 'codex', windows: 1, attached: true }];
+  const responses = [
+    Response.json({ sessions }),
+    Response.json({ error: 'Unable to run pct exec.' }, { status: 502 }),
+    Response.json({ sessions: [{ name: 'codex' }] }),
+    new Response('<html>App shell</html>', { headers: { 'Content-Type': 'text/html' } }),
+  ];
+  t.mock.method(globalThis, 'fetch', async (url: string) => {
+    assert.equal(url, '/api/hosts/pve/containers/113/tmux?user=uli');
+    return responses.shift();
+  });
+  assert.deepEqual(await api.listContainerSessions('pve', '113', 'uli'), { sessions });
+  await assert.rejects(api.listContainerSessions('pve', '113', 'uli'), /Unable to run pct exec/);
+  for (let i = 0; i < 2; i++) {
+    await assert.rejects(api.listContainerSessions('pve', '113', 'uli'), /invalid container sessions response/);
+  }
 });
 
 test('rejects malformed container targets before building commands', () => {
-  for (const id of ['101; id', '1', '-101', '0101', '1000000000', 101, ['101']]) {
+  for (const id of ['113; id', '1', '-101', '0101', '1000000000', 101, ['113']]) {
     assert.throws(() => containerSessionsCommand(id, undefined), /Invalid Proxmox container ID/);
   }
   for (const user of ['--root', 'root; id', 'dev user', '', null, ['root']]) {
-    assert.throws(() => containerTerminalCommand('101', user, 'codex'), /Invalid Linux username/);
+    assert.throws(() => containerTerminalCommand('113', user, 'codex'), /Invalid Linux username/);
   }
   for (const name of ['a;id', 'x\ny', "'\u0024(id)'", '', null, 'a'.repeat(65)]) {
-    assert.throws(() => containerTerminalCommand('101', 'root', name), /Invalid tmux session name/);
+    assert.throws(() => containerTerminalCommand('113', 'root', name), /Invalid tmux session name/);
   }
-  assert.throws(() => containerTerminalCommand('101', 'dev-user', undefined), /root shell/);
+  assert.throws(() => containerTerminalCommand('113', 'uli', undefined), /root shell/);
 });
 
 test('distinguishes an empty tmux server from missing tmux and failed container access', t => {
   const { bin, run, dir } = fixture(t);
   assert.throws(() => readTmuxSessions(run(containerSessionsCommand('102', undefined))), /not running/);
-  assert.throws(() => readTmuxSessions(run(containerSessionsCommand('101', undefined), { DENY_PCT: 'yes' })), /cannot run pct list/);
-  assert.throws(() => readTmuxSessions(run(containerSessionsCommand('101', undefined), { PATH: dir })), /tmux is not installed/);
+  assert.throws(() => readTmuxSessions(run(containerSessionsCommand('113', undefined), { DENY_PCT: 'yes' })), /cannot run pct list/);
+  assert.throws(() => readTmuxSessions(run(containerSessionsCommand('113', undefined), { PATH: dir })), /tmux.*(?:No such file|not found)/);
   bin('tmux', 'echo "no server running on /tmp/tmux-0/default" >&2; exit 1');
-  assert.deepEqual(readTmuxSessions(run(containerSessionsCommand('101', undefined))), []);
+  assert.deepEqual(readTmuxSessions(run(containerSessionsCommand('113', undefined))), []);
+  assert.deepEqual(readTmuxSessions({ code: 1, stdout: 'no sessions\r\n', stderr: '' }), []);
+  assert.throws(() => readTmuxSessions({ code: 0, stdout: 'unexpected output\r\n', stderr: '' }), /no recognizable/);
+  assert.throws(() => readTmuxSessions({ code: undefined, stdout: '', stderr: '' }), /without an exit status/);
   bin('tmux', 'echo "error connecting to /tmp/tmux-0/default (Permission denied)" >&2; exit 1');
-  assert.throws(() => readTmuxSessions(run(containerSessionsCommand('101', undefined))), /Permission denied/);
+  assert.throws(() => readTmuxSessions(run(containerSessionsCommand('113', undefined))), /Permission denied/);
 });
 
 const hasPtyTools = process.platform === 'linux'
@@ -118,16 +146,16 @@ const hasPtyTools = process.platform === 'linux'
   && spawnSync('tmux', ['-V']).status === 0;
 
 test('connects via pct enter and attaches to an existing tmux session over a PTY', { skip: !hasPtyTools, timeout: 10000 }, async t => {
-  const { bin, env, dir } = fixture(t);
+  const { bin, env, dir, run: fixtureRun } = fixture(t);
   const socket = join(dir, 'tmux.sock');
   const pty = (command: string) => spawn('script', ['-qec', command, '/dev/null'], {
     env,
     stdio: ['pipe', 'pipe', 'pipe'],
   });
-  const entered = spawnSync('script', ['-qec', containerTerminalCommand('101', undefined, undefined), '/dev/null'],
+  const entered = spawnSync('script', ['-qec', containerTerminalCommand('113', undefined, undefined), '/dev/null'],
     { env, encoding: 'utf8' });
   assert.equal(entered.status, 0, entered.stderr);
-  assert.match(entered.stdout, /Entered 101/);
+  assert.match(entered.stdout, /Entered 113/);
 
   const tmux = (...args: string[]) => {
     const result = spawnSync('tmux', ['-S', socket, ...args], { encoding: 'utf8' });
@@ -139,28 +167,38 @@ test('connects via pct enter and attaches to an existing tmux session over a PTY
   tmux('-f', '/dev/null', 'new-session', '-d', '-s', 'codex', 'cat');
   t.after(() => { spawnSync('tmux', ['-S', socket, 'kill-server']); });
 
-  const client = pty(containerTerminalCommand('101', 'dev-user', 'codex'));
-  t.after(() => { client.kill(); });
-  const closed = once(client, 'close');
-  let output = '';
-  client.stdout.on('data', chunk => { output += chunk; });
-  client.stderr.on('data', chunk => { output += chunk; });
+  const existing = pty(containerTerminalCommand('113', 'uli', 'codex'));
+  t.after(() => { existing.kill(); });
+  existing.stdout.resume();
+  existing.stderr.resume();
+
   const waitFor = async (predicate: () => boolean) => {
     for (let attempt = 0; attempt < 100; attempt++) {
       if (predicate()) return;
       await delay(30);
     }
-    assert.fail('Timed out waiting for terminal state: ' + output);
+    assert.fail('Timed out waiting for terminal state');
   };
   await waitFor(() => tmux('display-message', '-p', '-t', 'codex', '#{session_attached}') === '1');
+  const originalPid = tmux('list-clients', '-F', '#{client_pid}');
+  assert.deepEqual(readTmuxSessions(fixtureRun(containerSessionsCommand('113', 'uli'), {
+    FIXTURE_TMUX_SOCKET: socket,
+  })), [{ name: 'codex', windows: 1, attached: true }]);
+  const client = pty(containerTerminalCommand('113', 'uli', 'codex'));
+  t.after(() => { client.kill(); });
+  const closed = once(client, 'close');
+  client.stdout.resume();
+  client.stderr.resume();
+  await waitFor(() => tmux('display-message', '-p', '-t', 'codex', '#{session_attached}') === '2');
   client.stdin.write('input-from-phone\r');
   await waitFor(() => tmux('capture-pane', '-p', '-t', 'codex').includes('input-from-phone'));
 
   // Terminate the PTY client connection, as the app does when detaching.
-  const pid = tmux('list-clients', '-F', '#{client_pid}');
+  const pid = tmux('list-clients', '-F', '#{client_pid}').split('\n').find(pid => pid !== originalPid);
+  assert.ok(pid);
   process.kill(Number(pid), 'SIGHUP');
   await closed;
-  assert.equal(tmux('display-message', '-p', '-t', 'codex', '#{session_attached}'), '0');
+  assert.equal(tmux('list-clients', '-F', '#{client_pid}'), originalPid);
   assert.match(tmux('capture-pane', '-p', '-t', 'codex'), /input-from-phone/);
 });
 
@@ -172,10 +210,14 @@ test('authenticated WebSocket opens an SSH exec PTY and forwards resize for a co
     const { createServer } = await import('node:net');
     const { bin, env, dir } = fixture(t);
     bin('tmux', `case "$1" in
-  list-sessions) printf '%s\\n' 'session\twork\t1\t0' ;;
+  list-sessions)
+    if test "$TMUX_OWNER_CHECKED" != yes; then echo 'no server running on /tmp/tmux-0/default' >&2; exit 1; fi
+    test -t 0 && exit 3
+    printf ' session\\twork  1  2 \\r\\n'
+    ;;
   list-panes) printf '%s\\n' 'pane\twork\tclaude' ;;
   attach-session)
-    test "$2" = -t && test "$3" = =work && test -t 0 || exit 3
+    test "$TMUX_OWNER_CHECKED" = yes && test "$2" = -t && test "$3" = =work && test -t 0 || exit 3
     echo tmux-client-ready
     read -r line
     printf 'pane received: %s\\n' "$line"
@@ -285,7 +327,7 @@ esac`);
     ws.on('message', value => messages.push(JSON.parse(value.toString())));
     const send = (message: object) => ws.send(JSON.stringify(message));
     await once(ws, 'open');
-    send({ type: 'connect', hostId: host.id, container: { id: '101', tmuxSession: 'work' }, cols: 77, rows: 29 });
+    send({ type: 'connect', hostId: host.id, container: { id: '113', username: 'uli', tmuxSession: 'work' }, cols: 77, rows: 29 });
     const diagnostics = () => JSON.stringify(messages);
     await waitFor(() => messages.some(message => message.type === 'hostkey'), diagnostics);
     send({ type: 'hostkey:decision', accept: true });
@@ -294,11 +336,17 @@ esac`);
     assert.equal(allocatedPty?.rows, 29);
     const containers = await fetch(base + path, { headers });
     assert.equal(containers.status, 200);
-    assert.equal((await containers.json()).containers[0].hostname, 'debian-dev');
-    assert.equal((await fetch(base + path + '/101/tmux?user=-bad', { headers })).status, 400);
-    const nested = await fetch(base + path + '/101/tmux', { headers });
+    assert.equal((await containers.json()).containers[0].hostname, 'cli');
+    assert.equal((await fetch(base + path + '/113/tmux?user=-bad', { headers })).status, 400);
+    const root = await fetch(base + path + '/113/tmux', { headers });
+    assert.equal(root.status, 200);
+    assert.deepEqual(await root.json(), { sessions: [] });
+    const stopped = await fetch(base + path + '/102/tmux?user=uli', { headers });
+    assert.equal(stopped.status, 502);
+    assert.match((await stopped.json()).error, /uli in LXC 102.*not running/);
+    const nested = await fetch(base + path + '/113/tmux?user=uli', { headers });
     assert.equal(nested.status, 200);
-    assert.deepEqual((await nested.json()).sessions, [{ name: 'work', windows: 1, attached: false, agents: ['Claude Code'] }]);
+    assert.deepEqual((await nested.json()).sessions, [{ name: 'work', windows: 1, attached: true, agents: ['Claude Code'] }]);
 
     send({ type: 'resize', cols: 101, rows: 44 });
     await waitFor(() => resizedPty?.cols === 101, diagnostics);

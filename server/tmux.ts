@@ -47,8 +47,8 @@ async function runSavedHostCommand(hostId: string, command: string): Promise<Rem
     client.on('error', err => finish(new Error('SSH connection failed or host key changed: ' + err.message)));
     client.on('close', () => finish(new Error('SSH connection closed before the query finished.')));
     client.on('ready', () => {
-      client.exec(command, (err, stream) => {
-        if (err) return finish(err);
+      client.exec(command, { pty: false }, (err, stream) => {
+        if (err) return finish(new Error('Unable to start the remote SSH command: ' + err.message));
         const stdout: Buffer[] = [];
         const stderr: Buffer[] = [];
         let bytes = 0;
@@ -59,11 +59,13 @@ async function runSavedHostCommand(hostId: string, command: string): Promise<Rem
         };
         stream.on('data', collect(stdout));
         stream.stderr.on('data', collect(stderr));
+        stream.on('error', (error: Error) => finish(error));
         stream.on('close', (code: number | undefined) => finish(null, {
           code,
           stdout: Buffer.concat(stdout).toString('utf8'),
           stderr: Buffer.concat(stderr).toString('utf8'),
         }));
+        stream.end();
       });
     });
     try {
