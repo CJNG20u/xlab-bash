@@ -5,6 +5,7 @@ import type {
   AuthStatus,
   HostPayload,
   HostSummary,
+  TmuxSession,
   KeyboardLayoutData,
   KeyboardLayoutRecord,
   SnippetItem,
@@ -141,6 +142,9 @@ export const api = {
     request<{ sessions: ShellSessionInfo[]; lingerMinutes: number }>('/api/sessions'),
   killShellSession: (key: string) =>
     request<{ ok: boolean }>(`/api/sessions/${encodeURIComponent(key)}`, { method: 'DELETE' }),
+
+  listTmuxSessions: (hostId: string) =>
+    request<{ sessions: TmuxSession[] }>(`/api/hosts/${encodeURIComponent(hostId)}/tmux`),
 
   // SFTP files
   listFiles: (hostId: string, path?: string) =>
