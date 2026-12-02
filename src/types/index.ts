@@ -138,12 +138,19 @@ export interface QuickConnectTarget {
   passphrase?: string;
 }
 
+export interface TmuxSession {
+  name: string;
+  windows: number;
+  attached: boolean;
+}
+
 export interface TerminalSession {
   id: string;
   title: string;
   subtitle: string;
   hostId?: string;
   quickTarget?: QuickConnectTarget;
+  tmuxSession?: string;
   status: ConnectionState;
   errorMessage?: string;
   reconnectAttempt: number;
