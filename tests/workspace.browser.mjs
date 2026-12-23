@@ -20,6 +20,7 @@ const hostKey = generateKeyPairSync('rsa', {
 }).privateKey;
 let shellStarts = 0;
 let shellInput = '';
+let shellStream;
 
 const ssh = new SshServer({ hostKeys: [hostKey] }, connection => {
   connection.on('error', () => {});
@@ -37,6 +38,7 @@ const ssh = new SshServer({ hostKeys: [hostKey] }, connection => {
     session.on('shell', acceptShell => {
       shellStarts += 1;
       const stream = acceptShell();
+      shellStream = stream;
       stream.write('fixture shell ready\r\n');
       stream.on('data', buffer => {
         shellInput += buffer.toString();
@@ -251,6 +253,16 @@ try {
   await page.getByRole('button', { name: 'Voice prompt' }).waitFor();
   const terminal = await page.locator('.xterm').elementHandle();
   assert.equal(shellStarts, 2);
+  const longLine = 'wrapped-'.repeat(20) + 'end';
+  shellStream.write(['', 'root@pve:~# first', 'too old', 'root@pve:~# echo long', longLine,
+    'root@pve:~# cd /opt', 'root@pve:/opt# ls', 'a', 'b', 'root@pve:/opt# whoami', 'root', 'root@pve:/opt# '].join('\r\n'));
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write'], { origin });
+  await page.locator('.xterm-rows').getByText('whoami').waitFor();
+  await page.getByRole('button', { name: 'Copy last 3 outputs' }).click();
+  await page.getByText('Copied last 3 outputs', { exact: true }).waitFor();
+  if (process.env.XLAB_TERMINAL_SCREENSHOT) await page.screenshot({ path: process.env.XLAB_TERMINAL_SCREENSHOT });
+  assert.equal(await page.evaluate(() => navigator.clipboard.readText()),
+    `$ echo long\n${longLine}\n\n$ ls\na\nb\n\n$ whoami\nroot`);
   const terminalHeight = (await page.locator('.xterm').boundingBox()).height;
   await page.getByRole('button', { name: 'Immersive', exact: true }).click();
   assert.equal(await nav.isVisible(), false);

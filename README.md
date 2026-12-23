@@ -213,6 +213,7 @@ Keep `TRUST_PROXY=1` in `.env` (see [Login & Security](#login--security)).
 - **Cursor Scrubbing**: Swipe left or right across the `Space` bar to move the terminal cursor precisely.
 - **Zoom Font Size**: Pinch with two fingers on the terminal or use `-` / `+` in the toolbar or settings.
 - **Copy**: Long-press a word, drag the handles, tap **Copy** in your phone's menu, just like any other text.
+- **Copy Recent Output**: Tap **Last 3** in the quick bar to copy the output of your last three commands, each with its command line on top. Commands that printed nothing are skipped. It finds commands by their shell prompt, so a heavily customized prompt may not be recognized.
 - **Paste**: Long-press an empty spot in the terminal and tap your phone's **Paste**. Works over plain HTTP too. The **Paste** key in the quick bar and Gboard's clipboard chip also work (the quick-bar key needs HTTPS). Multi-line pastes are bracketed, so bash/zsh wait for you to press Enter.
 - **Desktop**: Mouse selection copies automatically; `Ctrl+Shift+C` / `Ctrl+Shift+V` copy and paste.
 

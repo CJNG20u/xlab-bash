@@ -1,4 +1,4 @@
-import { ClipboardPaste, CornerDownLeft, Plus } from 'lucide-react';
+import { ClipboardPaste, Copy, CornerDownLeft, Plus } from 'lucide-react';
 import React from 'react';
 import { unescapeSequence } from '../lib/keySequences.ts';
 import type { QuickBarItem, SnippetItem } from '../types/index.ts';
@@ -11,6 +11,7 @@ interface QuickBarProps {
   onSendSequence: (seq: string) => void;
   onOpenSnippetsSettings: () => void;
   onPaste: () => void;
+  onCopyOutputs: () => void;
 }
 
 export const QuickBar: React.FC<QuickBarProps> = ({
@@ -21,6 +22,7 @@ export const QuickBar: React.FC<QuickBarProps> = ({
   onSendSequence,
   onOpenSnippetsSettings,
   onPaste,
+  onCopyOutputs,
 }) => {
   const triggerHaptic = () => {
     if (hapticEnabled && typeof navigator !== 'undefined' && 'vibrate' in navigator) {
@@ -61,6 +63,19 @@ export const QuickBar: React.FC<QuickBarProps> = ({
         >
           <ClipboardPaste className="w-3.5 h-3.5 text-accent" />
           <span>Paste</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            triggerHaptic();
+            onCopyOutputs();
+          }}
+          className="dev-key shrink-0 h-8 px-2 rounded-md bg-zinc-950 border border-zinc-800/90 text-zinc-200 hover:bg-zinc-900 inline-flex items-center gap-1 text-[12px] active-accent"
+          aria-label="Copy last 3 outputs"
+          title="Copy the output of the last 3 commands"
+        >
+          <Copy className="w-3.5 h-3.5 text-accent" />
+          <span>Last 3</span>
         </button>
         <span className="w-px h-5 bg-zinc-800 shrink-0 mx-0.5" aria-hidden="true" />
         {items.map((item) => {

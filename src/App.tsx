@@ -866,6 +866,7 @@ export default function App() {
               setSettingsOpen(true);
             }}
             onPaste={() => activeSession && paneRefs.current[activeSession.id]?.paste()}
+            onCopyOutputs={() => activeSession && paneRefs.current[activeSession.id]?.copyLastOutputs(3)}
           />
         )}
 

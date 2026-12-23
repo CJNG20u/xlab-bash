@@ -20,6 +20,7 @@ import React, {
 } from 'react';
 import { api, isSignedOut } from '../lib/api.ts';
 import { writeClipboard } from '../lib/clipboard.ts';
+import { formatCommandOutputs, lastCommandOutputs } from '../lib/commandOutput.ts';
 import { getTerminalTheme } from '../lib/terminalThemes.ts';
 import type {
   ConnectionState,
@@ -37,6 +38,8 @@ export interface TerminalPaneHandle {
   respondHostKey: (accept: boolean) => void;
   /** Paste from the clipboard */
   paste: () => void;
+  /** Copy the output of the last few commands */
+  copyLastOutputs: (count: number) => void;
 }
 
 interface TerminalPaneProps {
@@ -594,6 +597,34 @@ export const TerminalPane = forwardRef<TerminalPaneHandle, TerminalPaneProps>(
       onToast('Long-press an empty spot in the terminal and tap Paste');
     }, [onToast, pasteText]);
 
+    const copyLastOutputs = useCallback(
+      async (count: number) => {
+        const term = termRef.current;
+        if (!term) return;
+        const buf = term.buffer.active;
+        // Stop at the cursor: rows below it are empty, or tmux's status bar
+        const end = buf.baseY + buf.cursorY;
+        const lines: string[] = [];
+        for (let y = 0; y <= end; y++) {
+          const line = buf.getLine(y);
+          if (!line) continue;
+          // Keep the padding of rows that continue on the next one
+          const text = line.translateToString(!buf.getLine(y + 1)?.isWrapped);
+          if (line.isWrapped && lines.length > 0) lines[lines.length - 1] += text;
+          else lines.push(text);
+        }
+        const outputs = lastCommandOutputs(lines, count);
+        if (outputs.length === 0) {
+          onToast('No command output found to copy');
+          return;
+        }
+        const ok = await writeClipboard(formatCommandOutputs(outputs));
+        if (!ok) onToast('Could not copy to the clipboard');
+        else onToast(outputs.length === 1 ? 'Copied last output' : `Copied last ${outputs.length} outputs`);
+      },
+      [onToast]
+    );
+
     const pasteTextRef = useRef(pasteText);
     pasteTextRef.current = pasteText;
     const onToastRef = useRef(onToast);
@@ -825,6 +856,7 @@ export const TerminalPane = forwardRef<TerminalPaneHandle, TerminalPaneProps>(
           connectSocket();
         },
         paste: () => triggerPaste(),
+        copyLastOutputs: (count: number) => void copyLastOutputs(count),
         respondHostKey: (accept: boolean) => {
           const ws = wsRef.current;
           if (ws && ws.readyState === WebSocket.OPEN) {
@@ -835,6 +867,7 @@ export const TerminalPane = forwardRef<TerminalPaneHandle, TerminalPaneProps>(
       }),
       [
         connectSocket,
+        copyLastOutputs,
         fitAndResize,
         keyboardMode,
         onHostKeyPrompt,
